@@ -163,6 +163,35 @@ export function BelegImpactCard({ impacts, onDismiss, onConfirmed }: Props) {
                 </Button>
               </Link>
             </div>
+
+            {(impact.limitHint || impact.zumutbareBelastung) && (
+              <div className="mt-3 border-t border-amber-200/80 pt-3 dark:border-amber-900/50">
+                <p className="text-[11px] font-medium uppercase tracking-wide text-amber-900 dark:text-amber-100">
+                  {(impact.limitHint || impact.zumutbareBelastung)!.titleDe}
+                </p>
+                <p className="mt-1 text-xs leading-snug text-amber-950 dark:text-amber-50">
+                  {(impact.limitHint || impact.zumutbareBelastung)!.ruleNoteDe}
+                </p>
+                <p className="mt-2 text-xs leading-snug text-amber-900/90 dark:text-amber-100/90">
+                  {
+                    (impact.limitHint || impact.zumutbareBelastung)!
+                      .estimateNoteDe
+                  }
+                </p>
+                {(impact.limitHint || impact.zumutbareBelastung)!
+                  .missingDataNoteDe && (
+                  <p className="mt-1.5 text-[11px] leading-snug text-amber-800 dark:text-amber-200">
+                    {
+                      (impact.limitHint || impact.zumutbareBelastung)!
+                        .missingDataNoteDe
+                    }
+                  </p>
+                )}
+                <p className="mt-1.5 text-[10px] text-amber-700/80 dark:text-amber-300/80">
+                  {(impact.limitHint || impact.zumutbareBelastung)!.disclaimerDe}
+                </p>
+              </div>
+            )}
           </li>
         ))}
       </ul>

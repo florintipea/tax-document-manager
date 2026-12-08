@@ -15,6 +15,10 @@ import {
   type DeductibleBucketId,
 } from '@/lib/tax/deductible-catalog';
 import {
+  buildDeductibleLimitHint,
+  type DeductibleLimitHint,
+} from '@/lib/tax/deductible-limits';
+import {
   VIRTUAL_BESCHEID_NOTICE_DE,
   type VirtualBescheidLine,
   type VirtualBescheidPauschalen,
@@ -51,6 +55,8 @@ export interface CockpitDeductibleBucketRow {
   amount: number;
   caveatDe: string | null;
   docCount: number;
+  /** Bottom legal-limit / rule hint for this bucket */
+  limitHint: DeductibleLimitHint | null;
 }
 
 export interface LiveTaxCockpit {
@@ -262,6 +268,17 @@ export function buildLiveTaxCockpit(input: {
     }
   }
 
+  let profileIncome = 0;
+  if (draft) {
+    profileIncome = num(draft.employmentIncome ?? draft.brutto ?? draft.income);
+    if (
+      input.deFilingMode === 'zusammen' &&
+      num(input.spouseIncome) > 0
+    ) {
+      profileIncome += num(input.spouseIncome);
+    }
+  }
+
   const deductibleBuckets: CockpitDeductibleBucketRow[] = Array.from(
     byBucket.entries()
   )
@@ -271,6 +288,15 @@ export function buildLiveTaxCockpit(input: {
       amount: v.amount,
       caveatDe: DEDUCTIBLE_BUCKET_CAVEATS_DE[bucket] || null,
       docCount: v.docCount,
+      limitHint: buildDeductibleLimitHint({
+        bucket,
+        country: catalog.country,
+        currentAmount: 0,
+        priorBucketTotal: v.amount,
+        totalIncome: profileIncome > 0 ? profileIncome : null,
+        deFilingMode: input.deFilingMode,
+        numberOfChildren: input.numberOfChildren,
+      }),
     }))
     .sort((a, b) => b.amount - a.amount);
 

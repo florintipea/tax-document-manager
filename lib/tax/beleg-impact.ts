@@ -1,6 +1,7 @@
 /**
  * Immediate post-upload impact preview for any potentially deductible Beleg.
  * Country-aware via deductible catalog. Honest labels only.
+ * Bottom limit hints unified for all buckets with Grenzen/Regeln.
  */
 
 import {
@@ -8,6 +9,10 @@ import {
   matchDeductibleBucket,
   type DeductibleBucketId,
 } from '@/lib/tax/deductible-catalog';
+import {
+  buildDeductibleLimitHint,
+  type DeductibleLimitHint,
+} from '@/lib/tax/deductible-limits';
 
 export const IMPACT_DISCLAIMER_DE =
   'Geschätzte absetzbare Position / mögliche Steuerminderung (unverbindlich). Typischerweise abziehbar — bitte prüfen, abhängig von Voraussetzungen. Keine Steuerberatung, kein offizieller Bescheid, kein ELSTER-Auto-Submit.';
@@ -34,6 +39,10 @@ export interface BelegImpactPreview {
   isHealthReceipt: boolean;
   catalogCompleteness: string;
   incompleteNoticeDe: string | null;
+  /** Unified bottom legal-limit / rule note (AGB, §35a, WK, Spenden, …) */
+  limitHint: DeductibleLimitHint | null;
+  /** @deprecated use limitHint — kept for older UI checks */
+  zumutbareBelastung: DeductibleLimitHint | null;
 }
 
 /**
@@ -50,8 +59,14 @@ export function buildBelegImpactPreview(input: {
   taxRelevantStatus?: string | null;
   cockpitIncluded?: boolean;
   country?: string | null;
-  /** Optional marginal rate 0–1 from calculator (e.g. 0.3) */
   marginalRate?: number | null;
+  totalIncome?: number | null;
+  deFilingMode?: string | null;
+  numberOfChildren?: number | null;
+  /** Prior totals by bucket for the tax year */
+  priorBucketTotals?: Partial<Record<DeductibleBucketId, number>> | null;
+  /** @deprecated prefer priorBucketTotals.aussergewoehnliche_belastungen */
+  priorAgbTotal?: number | null;
 }): BelegImpactPreview {
   const match = matchDeductibleBucket({
     country: input.country,
@@ -120,6 +135,23 @@ export function buildBelegImpactPreview(input: {
     needsReview = (input.taxRelevantStatus || 'unclear') !== 'relevant';
   }
 
+  const priorForBucket =
+    input.priorBucketTotals?.[match.bucket] ??
+    (match.bucket === 'aussergewoehnliche_belastungen'
+      ? input.priorAgbTotal
+      : null) ??
+    0;
+
+  const limitHint = buildDeductibleLimitHint({
+    bucket: match.bucket,
+    country: input.country,
+    currentAmount: amount,
+    priorBucketTotal: priorForBucket,
+    totalIncome: input.totalIncome,
+    deFilingMode: input.deFilingMode,
+    numberOfChildren: input.numberOfChildren,
+  });
+
   return {
     documentId: input.documentId,
     fileName: input.fileName,
@@ -142,6 +174,9 @@ export function buildBelegImpactPreview(input: {
     isHealthReceipt: isHealth,
     catalogCompleteness: match.completeness,
     incompleteNoticeDe: match.incompleteNoticeDe,
+    limitHint,
+    zumutbareBelastung:
+      match.bucket === 'aussergewoehnliche_belastungen' ? limitHint : null,
   };
 }
 

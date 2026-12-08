@@ -162,16 +162,32 @@ export function LiveTaxCockpitPanel() {
                   {cockpit.deductibleBuckets.map((b) => (
                     <tr
                       key={b.bucket}
-                      className="border-t border-gray-100 dark:border-gray-700"
+                      className="border-t border-gray-100 dark:border-gray-700 align-top"
                     >
                       <td className="px-3 py-1.5">
                         {b.labelDe}
                         <span className="ml-1 text-gray-400">({b.docCount})</span>
                       </td>
                       <td className="px-3 py-1.5">{eur(b.amount)}</td>
-                      <td className="max-w-xs px-3 py-1.5 text-gray-500">
-                        {b.caveatDe ||
-                          'Typischerweise abziehbar — bitte prüfen / abhängig von Voraussetzungen'}
+                      <td className="max-w-md px-3 py-1.5 text-gray-500">
+                        <p>
+                          {b.caveatDe ||
+                            'Typischerweise abziehbar — bitte prüfen / abhängig von Voraussetzungen'}
+                        </p>
+                        {b.limitHint && (
+                          <div className="mt-2 rounded border border-amber-100 bg-amber-50/70 p-2 text-[11px] text-amber-950 dark:border-amber-900/40 dark:bg-amber-950/30 dark:text-amber-50">
+                            <p className="font-medium">{b.limitHint.titleDe}</p>
+                            <p className="mt-1 leading-snug">{b.limitHint.ruleNoteDe}</p>
+                            <p className="mt-1 leading-snug opacity-90">
+                              {b.limitHint.estimateNoteDe}
+                            </p>
+                            {b.limitHint.missingDataNoteDe && (
+                              <p className="mt-1 text-amber-800 dark:text-amber-200">
+                                {b.limitHint.missingDataNoteDe}
+                              </p>
+                            )}
+                          </div>
+                        )}
                       </td>
                     </tr>
                   ))}

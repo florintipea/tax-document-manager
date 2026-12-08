@@ -50,6 +50,24 @@ Gleiches Muster für **alle** katalogisierten Abzüge (WK, SA, Vorsorge, §35a, 
 
 UI-Copy: nie „laut Gesetz garantiert abziehbar“ — immer **„typischerweise abziehbar / bitte prüfen / abhängig von Voraussetzungen“**.
 
+## Bottom legal-limit notes (alle Buckets mit Grenzen)
+
+Unified in `lib/tax/deductible-limits.ts` → Sofort-Effekt + Cockpit:
+
+| Bucket | Bottom-Hinweis |
+|--------|----------------|
+| AGB / Apotheke | Zumutbare Belastung — nur Summe oberhalb der Schwelle |
+| Werbungskosten | Arbeitnehmer-Pauschbetrag — erst darüber zusätzlich |
+| §35a haushaltsnah | Höchstbeträge, Arbeitskosten, Rechnung+Überweisung |
+| §35a Handwerker | nur Arbeitskosten, Höchstbetrag Steuerermäßigung |
+| Spenden | Zuwendungsbestätigung, oft % vom Einkommen |
+| Vorsorge | Höchstbeträge (Orientierung) |
+| Kinderbetreuung | anteilig (z. B. 2/3) + Cap/Kind |
+| Sonderausgaben | Pauschale / Voraussetzungen |
+| V&V | Anlage-V-Zuordnung |
+
+Schätzungen aus Profil/Rechner + bereits inkludierten Belegen; sonst Regel + „Daten fehlen“.
+
 ## Accuracy note (Ops)
 
 Fiktive Gold-Fixtures sind **Orientierung**, keine Ground-Truth für ML-Training. Nutzerkorrekturen sind Qualitätssignale (`useAsGroundTruth` nur bei explizitem Opt-in). Messwerte: `docs/ops/QUALITY-METRICS.md`.

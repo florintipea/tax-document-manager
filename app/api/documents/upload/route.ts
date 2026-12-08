@@ -38,7 +38,10 @@ import {
   isHealthReceiptText,
 } from "@/lib/tax/health-receipt";
 import { buildBelegImpactPreview } from "@/lib/tax/beleg-impact";
-import { matchDeductibleBucket } from "@/lib/tax/deductible-catalog";
+import {
+  matchDeductibleBucket,
+  type DeductibleBucketId,
+} from "@/lib/tax/deductible-catalog";
 import { protectPiiField } from "@/lib/security/field-crypto";
 import { writeDocumentFile } from "@/lib/security/file-crypto";
 import {
@@ -144,11 +147,71 @@ export async function POST(request: NextRequest) {
 
     const user = await db.user.findUnique({
       where: { id: userId },
-      select: { country: true, language: true },
+      select: {
+        country: true,
+        language: true,
+        calculatorDraft: true,
+        numberOfChildren: true,
+        deFilingMode: true,
+        spouseIncome: true,
+      },
     });
 
     const country = user?.country || 'US';
     const language = user?.language || 'en';
+
+    // Income hint for zumutbare Belastung (draft + spouse if Zusammenveranlagung)
+    let profileIncome: number | null = null;
+    if (user?.calculatorDraft) {
+      try {
+        const draft = JSON.parse(user.calculatorDraft) as Record<string, unknown>;
+        const raw =
+          draft.employmentIncome ?? draft.brutto ?? draft.income ?? null;
+        const n = typeof raw === 'number' ? raw : parseFloat(String(raw ?? ''));
+        if (Number.isFinite(n) && n > 0) profileIncome = n;
+      } catch {
+        /* ignore */
+      }
+    }
+    if (
+      profileIncome != null &&
+      user?.deFilingMode === 'zusammen' &&
+      typeof user.spouseIncome === 'number' &&
+      user.spouseIncome > 0
+    ) {
+      profileIncome += user.spouseIncome;
+    }
+
+    const yearForBuckets = new Date().getFullYear();
+    const existingBucketDocs = await db.document.findMany({
+      where: {
+        userId,
+        year: yearForBuckets,
+        taxRelevantStatus: 'relevant',
+        cockpitIncluded: true,
+      },
+      select: {
+        taxAmount: true,
+        taxCategory: true,
+        name: true,
+        originalName: true,
+        category: { select: { name: true } },
+      },
+      take: 300,
+    });
+    const priorBucketTotals: Partial<Record<DeductibleBucketId, number>> = {};
+    for (const d of existingBucketDocs) {
+      const m = matchDeductibleBucket({
+        country,
+        fileName: d.originalName || d.name,
+        categoryName: d.category?.name,
+        taxCategory: d.taxCategory,
+      });
+      if (d.taxAmount != null && Number.isFinite(d.taxAmount)) {
+        priorBucketTotals[m.bucket] =
+          (priorBucketTotals[m.bucket] || 0) + Math.abs(d.taxAmount);
+      }
+    }
 
     await ensureDefaultCategories(db, country);
 
@@ -390,6 +453,12 @@ export async function POST(request: NextRequest) {
           taxRelevantStatus: document.taxRelevantStatus,
           cockpitIncluded: document.cockpitIncluded,
           country,
+          totalIncome: profileIncome,
+          deFilingMode: user?.deFilingMode,
+          numberOfChildren: user?.numberOfChildren,
+          priorBucketTotals,
+          priorAgbTotal:
+            priorBucketTotals.aussergewoehnliche_belastungen || 0,
         })
       );
 
