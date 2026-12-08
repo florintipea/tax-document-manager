@@ -12,6 +12,8 @@ export const PROFILE_REFRESH_NOTICE_DE =
 export interface PriorElsterProfileExtract {
   detected: boolean;
   confidence: number;
+  /** Veranlagungsjahr from Bescheid if found */
+  sourceYear?: number | null;
   vorname?: string | null;
   nachname?: string | null;
   idNr?: string | null;
@@ -22,19 +24,40 @@ export interface PriorElsterProfileExtract {
   steuerklasse?: string | null;
   numberOfChildren?: number | null;
   deFilingMode?: 'einzel' | 'zusammen' | null;
+  /** Soft hint only — never overwrite religion without review */
+  religionHint?: string | null;
   employmentIncome?: number | null;
+  summeEinkuenfte?: number | null;
   taxWithheld?: number | null;
+  kirchensteuer?: number | null;
+  solidaritaetszuschlag?: number | null;
+  festgesetzteEinkommensteuer?: number | null;
+  vorauszahlungen?: number | null;
   hasRentalIncome?: boolean | null;
   hasCapitalIncome?: boolean | null;
   fieldsUpdated: string[];
   notesDe: string;
 }
 
-function looksLikePriorElster(fileName: string, content: string): boolean {
+export function looksLikePriorElster(fileName: string, content: string): boolean {
   const t = `${fileName} ${content}`.toLowerCase();
-  return /elster|einkommensteuererklärung|einkommensteuererklaerung|einkommensteuerbescheid|steuerbescheid|festsetzungsbescheid|feststellung|festsetzung|mein\s*elster|anlage\s*n|veranlagung|identifikationsnummer|idnr|steuerliche\s+identifikationsnummer/.test(
+  return /elster|einkommensteuererklärung|einkommensteuererklaerung|einkommensteuerbescheid|steuerbescheid|festsetzungsbescheid|feststellung|festsetzung|mein\s*elster|anlage\s*n|veranlagung|identifikationsnummer|idnr|steuerliche\s+identifikationsnummer|bescheid\s+für/.test(
     t
   );
+}
+
+export function inferBescheidSourceYear(
+  fileName: string,
+  content: string
+): number | null {
+  const blob = `${fileName} ${content}`;
+  const m =
+    blob.match(
+      /(?:Veranlagungszeitraum|Bescheid\s+für(?:\s+das)?\s+Jahr|Einkommensteuerbescheid\s+|Einkommensteuer\s+)(20\d{2})/i
+    ) || blob.match(/\b(20[1-2]\d)\b/);
+  if (!m?.[1]) return null;
+  const y = parseInt(m[1], 10);
+  return y >= 2000 && y <= 2100 ? y : null;
 }
 
 function extractIdNr(text: string): string | null {
@@ -163,11 +186,43 @@ export function extractPriorElsterProfile(
       text,
       /Bruttoarbeitslohn|Einkünfte\s+aus\s+nichtselbständiger\s+Arbeit|Arbeitslohn/
     ) || null;
+  const summeEinkuenfte =
+    extractLabeledAmount(
+      text,
+      /Summe\s+der\s+Einkünfte|Gesamtbetrag\s+der\s+Einkünfte/
+    ) || null;
   const taxWithheld =
     extractLabeledAmount(
       text,
       /Lohnsteuer|einbehaltene\s+Lohnsteuer|anrechenbare\s+Lohnsteuer/
     ) || null;
+  const kirchensteuer =
+    extractLabeledAmount(
+      text,
+      /Kirchensteuer|ev\.\s*Kirchensteuer|rk\.\s*Kirchensteuer/
+    ) || null;
+  const solidaritaetszuschlag =
+    extractLabeledAmount(
+      text,
+      /Solidarit[aä]tszuschlag|Soli(?:zuschlag)?/
+    ) || null;
+  const festgesetzteEinkommensteuer =
+    extractLabeledAmount(
+      text,
+      /festgesetzte\s+Einkommensteuer|Einkommensteuer\s+festgesetzt|festgesetzte\s+Steuer/
+    ) || null;
+  const vorauszahlungen =
+    extractLabeledAmount(
+      text,
+      /(?:Einkommensteuer[-\s]*)?Vorauszahlungen|geleistete\s+Vorauszahlungen|anrechenbare\s+Vorauszahlungen/
+    ) || null;
+
+  let religionHint: string | null = null;
+  if (/Kirchensteuer|evangelisch|\bev\b|römisch|katholisch|\brk\b/i.test(text)) {
+    if (/evangelisch|\bev\b/i.test(text)) religionHint = 'ev (Hinweis)';
+    else if (/römisch|katholisch|\brk\b/i.test(text)) religionHint = 'rk (Hinweis)';
+    else religionHint = 'Kirchensteuer erkannt';
+  }
 
   const hasRentalIncome = /Vermietung\s+und\s+Verpachtung|Anlage\s+V\b/i.test(
     text
@@ -177,6 +232,8 @@ export function extractPriorElsterProfile(
   const hasCapitalIncome = /Kapitalerträge|Anlage\s+KAP\b/i.test(text)
     ? true
     : null;
+
+  const sourceYear = inferBescheidSourceYear(fileName, content || '');
 
   if (idNr) fieldsUpdated.push('idNr');
   if (steuernummer) fieldsUpdated.push('steuernummer');
@@ -188,17 +245,27 @@ export function extractPriorElsterProfile(
   if (steuerklasse) fieldsUpdated.push('steuerklasse');
   if (numberOfChildren != null) fieldsUpdated.push('numberOfChildren');
   if (deFilingMode) fieldsUpdated.push('deFilingMode');
+  if (religionHint) fieldsUpdated.push('religionHint');
   if (hasRentalIncome) fieldsUpdated.push('hasRentalIncome');
   if (hasCapitalIncome) fieldsUpdated.push('hasCapitalIncome');
   if (employmentIncome != null) fieldsUpdated.push('employmentIncomeHint');
+  if (summeEinkuenfte != null) fieldsUpdated.push('summeEinkuenfteHint');
   if (taxWithheld != null) fieldsUpdated.push('taxWithheldHint');
+  if (kirchensteuer != null) fieldsUpdated.push('kirchensteuerHint');
+  if (solidaritaetszuschlag != null) fieldsUpdated.push('soliHint');
+  if (festgesetzteEinkommensteuer != null) {
+    fieldsUpdated.push('festgesetzteEinkommensteuerHint');
+  }
+  if (vorauszahlungen != null) fieldsUpdated.push('vorauszahlungenHint');
+  if (sourceYear != null) fieldsUpdated.push('sourceYear');
 
   const hitCount = fieldsUpdated.length;
-  const confidence = Math.min(0.9, 0.35 + hitCount * 0.08);
+  const confidence = Math.min(0.9, 0.35 + hitCount * 0.06);
 
   return {
     detected: true,
     confidence,
+    sourceYear,
     vorname: name.vorname ?? null,
     nachname: name.nachname ?? null,
     idNr,
@@ -209,8 +276,14 @@ export function extractPriorElsterProfile(
     steuerklasse,
     numberOfChildren,
     deFilingMode,
+    religionHint,
     employmentIncome,
+    summeEinkuenfte,
     taxWithheld,
+    kirchensteuer,
+    solidaritaetszuschlag,
+    festgesetzteEinkommensteuer,
+    vorauszahlungen,
     hasRentalIncome,
     hasCapitalIncome,
     fieldsUpdated,

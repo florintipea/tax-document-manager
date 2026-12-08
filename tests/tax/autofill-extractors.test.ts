@@ -43,6 +43,38 @@ Zusammenveranlagung Ehegatten
     expect(r.deFilingMode).toBe('zusammen');
   });
 
+  it('extracts multi-page Bescheid fields across concatenated pages', () => {
+    const page1 = `
+Einkommensteuerbescheid Veranlagungszeitraum 2024
+Name, Vorname: Beispiel, Liviu
+Identifikationsnummer: 12 345 678 901
+Steuerklasse: III
+Anschrift: Testweg 4, 60311 Frankfurt
+`;
+    const page2 = `
+Bruttoarbeitslohn 62.400,00 EUR
+Summe der Einkünfte 61.200,00 EUR
+Lohnsteuer 9.800,00 EUR
+Kirchensteuer 880,00 EUR
+Solidaritätszuschlag 539,00 EUR
+festgesetzte Einkommensteuer 11.200,00 EUR
+Vorauszahlungen 4.000,00 EUR
+`;
+    const r = extractPriorElsterProfile(
+      'Steuerbescheid_2024.pdf',
+      `${page1}\n\n${page2}`
+    );
+    expect(r.detected).toBe(true);
+    expect(r.sourceYear).toBe(2024);
+    expect(r.steuerklasse).toBe('III');
+    expect(r.employmentIncome).toBe(62400);
+    expect(r.summeEinkuenfte).toBe(61200);
+    expect(r.taxWithheld).toBe(9800);
+    expect(r.kirchensteuer).toBe(880);
+    expect(r.festgesetzteEinkommensteuer).toBe(11200);
+    expect(r.vorauszahlungen).toBe(4000);
+  });
+
   it('merges into empty profile and keeps notice fields', () => {
     const extracted = extractPriorElsterProfile(
       'ELSTER.pdf',

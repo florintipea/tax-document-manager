@@ -33,6 +33,28 @@ import { MissingDocumentsPanel } from "@/components/documents/missing-documents-
 import { TaxRelevanceReviewQueue } from "@/components/documents/tax-relevance-review-queue";
 import { BelegImpactCard } from "@/components/documents/beleg-impact-card";
 import type { BelegImpactPreview } from "@/lib/tax/beleg-impact";
+import { BescheidImportPrompt } from "@/components/documents/bescheid-import-prompt";
+
+type BescheidClientPreview = {
+  detected: boolean;
+  documentId?: string;
+  sourceYear: number;
+  targetYear: number;
+  confidence: number;
+  needsReview: true;
+  promptDe: string;
+  disclaimerDe: string;
+  noticeDe: string;
+  fields: Array<{
+    key: string;
+    labelDe: string;
+    value: string;
+    kind: "stammdaten" | "betrag" | "flag";
+  }>;
+  lines: Array<{ key: string; labelDe: string; amount: number | null }>;
+  extractionNoteDe?: string | null;
+  fieldsUpdated?: string[];
+};
 
 export default function DocumentsPage() {
   const { status } = useSession();
@@ -45,6 +67,8 @@ export default function DocumentsPage() {
   const [duplicateDialog, setDuplicateDialog] = useState<DuplicateUploadItem[] | null>(null);
   const [expandedExtractionId, setExpandedExtractionId] = useState<string | null>(null);
   const [impactPreviews, setImpactPreviews] = useState<BelegImpactPreview[]>([]);
+  const [bescheidPreview, setBescheidPreview] =
+    useState<BescheidClientPreview | null>(null);
   const checklistYear = filters.year
     ? Number(filters.year)
     : new Date().getFullYear() - 1;
@@ -144,6 +168,7 @@ export default function DocumentsPage() {
       const allImpacts: BelegImpactPreview[] = [];
       const skippedFiles: string[] = [];
       const contentDuplicates: DuplicateUploadItem[] = [];
+      let bescheidImportPreview: BescheidClientPreview | null = null;
       // Keine künstliche Datei-Obergrenze — große Auswahl in Paketen hochladen.
       const fileList = files;
 
@@ -175,6 +200,13 @@ export default function DocumentsPage() {
         if (Array.isArray(data.contentDuplicates)) {
           contentDuplicates.push(...data.contentDuplicates);
         }
+        if (
+          !bescheidImportPreview &&
+          data.bescheidImportPreview?.detected &&
+          data.bescheidImportPreview?.documentId
+        ) {
+          bescheidImportPreview = data.bescheidImportPreview;
+        }
       }
 
       if (allDocs.length === 0) {
@@ -189,6 +221,7 @@ export default function DocumentsPage() {
         skippedFiles,
         contentDuplicates,
         hasContentDuplicates: contentDuplicates.length > 0,
+        bescheidImportPreview,
       };
     },
     onSuccess: (data) => {
@@ -203,6 +236,9 @@ export default function DocumentsPage() {
 
       if (Array.isArray(data?.impactPreviews) && data.impactPreviews.length > 0) {
         setImpactPreviews(data.impactPreviews);
+      }
+      if (data?.bescheidImportPreview?.detected) {
+        setBescheidPreview(data.bescheidImportPreview);
       }
 
       if (data?.skippedFiles?.length) {
@@ -436,6 +472,17 @@ export default function DocumentsPage() {
               }}
             />
           </div>
+
+          {bescheidPreview && (
+            <BescheidImportPrompt
+              preview={bescheidPreview}
+              onDismiss={() => setBescheidPreview(null)}
+              onApplied={() => {
+                queryClient.invalidateQueries({ queryKey: ["documents"] });
+                queryClient.invalidateQueries({ queryKey: ["documents-missing"] });
+              }}
+            />
+          )}
 
           {impactPreviews.length > 0 && (
             <BelegImpactCard

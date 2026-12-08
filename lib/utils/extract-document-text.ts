@@ -210,14 +210,21 @@ async function extractImageOcr(buffer: Buffer): Promise<string> {
   }
 }
 
+/** Max embedded JPEGs to OCR from a scanned multi-page Bescheid PDF. */
+const PDF_SCAN_OCR_MAX_PAGES = Number(process.env.PDF_SCAN_OCR_MAX_PAGES || 8);
+
 /**
- * Best-effort: pull largest embedded JPEG from a scanned PDF (DCTDecode / raw SOI).
- * Avoids full page rasterization (heavy on Render Starter).
+ * Best-effort: pull embedded JPEGs from a scanned PDF (DCTDecode / raw SOI).
+ * Returns up to `maxCount` largest images — enough for multi-page Bescheide
+ * without full page rasterization (heavy on Render Starter).
  */
-export function extractLargestEmbeddedJpeg(pdf: Buffer): Buffer | null {
+export function extractEmbeddedJpegs(
+  pdf: Buffer,
+  maxCount = PDF_SCAN_OCR_MAX_PAGES
+): Buffer[] {
   const SOI = Buffer.from([0xff, 0xd8, 0xff]);
   const EOI = Buffer.from([0xff, 0xd9]);
-  let best: Buffer | null = null;
+  const found: Buffer[] = [];
   let searchFrom = 0;
   while (searchFrom < pdf.length - 4) {
     const start = pdf.indexOf(SOI, searchFrom);
@@ -225,16 +232,19 @@ export function extractLargestEmbeddedJpeg(pdf: Buffer): Buffer | null {
     const end = pdf.indexOf(EOI, start + 3);
     if (end < 0) break;
     const slice = pdf.subarray(start, end + 2);
-    if (
-      slice.length >= 8_000 &&
-      slice.length <= OCR_MAX_BYTES &&
-      (!best || slice.length > best.length)
-    ) {
-      best = Buffer.from(slice);
+    if (slice.length >= 8_000 && slice.length <= OCR_MAX_BYTES) {
+      found.push(Buffer.from(slice));
     }
     searchFrom = end + 2;
   }
-  return best;
+  return found
+    .sort((a, b) => b.length - a.length)
+    .slice(0, Math.max(1, Math.min(maxCount, 12)));
+}
+
+/** @deprecated Prefer extractEmbeddedJpegs for multi-page scans */
+export function extractLargestEmbeddedJpeg(pdf: Buffer): Buffer | null {
+  return extractEmbeddedJpegs(pdf, 1)[0] ?? null;
 }
 
 async function tryPdfScanOcr(
@@ -246,13 +256,18 @@ async function tryPdfScanOcr(
   if (buffer.length > PDF_SCAN_OCR_MAX_PDF_BYTES) {
     return { text: '', method: 'pdf', note: 'pdf_scan_ocr_skipped' };
   }
-  const jpeg = extractLargestEmbeddedJpeg(buffer);
-  if (!jpeg) {
+  const jpegs = extractEmbeddedJpegs(buffer);
+  if (!jpegs.length) {
     return { text: '', method: 'pdf', note: 'pdf_no_text_or_scan' };
   }
   try {
-    const text = await extractImageOcr(jpeg);
-    if (!text.trim()) {
+    const parts: string[] = [];
+    for (const jpeg of jpegs) {
+      const pageText = await extractImageOcr(jpeg);
+      if (pageText.trim()) parts.push(pageText.trim());
+    }
+    const text = parts.join('\n\n').trim();
+    if (!text) {
       return { text: '', method: 'pdf_scan_ocr', note: 'pdf_scan_ocr_failed' };
     }
     return { text, method: 'pdf_scan_ocr', note: 'ok' };

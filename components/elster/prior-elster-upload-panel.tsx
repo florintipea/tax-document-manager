@@ -1,8 +1,8 @@
 'use client';
 
 /**
- * Clear UI: upload a prior ELSTER / Steuerbescheid PDF → Steuerprofil refresh,
- * then optionally re-run newer Belege on top. Hilfsmittel only — no auto-submit.
+ * Clear UI: upload a prior ELSTER / Steuerbescheid PDF → preview → confirm
+ * then Steuerprofil + virtual baseline. Hilfsmittel only — no auto-submit.
  */
 
 import { useCallback, useState } from 'react';
@@ -10,10 +10,31 @@ import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { DragDrop } from '@/components/ui/drag-drop';
 import { uploadLimits } from '@/lib/utils/upload-limits';
-import { PROFILE_REFRESH_NOTICE_DE } from '@/lib/tax/prior-elster-extract';
 import type { BatchAutofillResult } from '@/lib/tax/batch-autofill';
+import { BescheidImportPrompt } from '@/components/documents/bescheid-import-prompt';
 import { FileText, Loader2, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
+
+type BescheidClientPreview = {
+  detected: boolean;
+  documentId?: string;
+  sourceYear: number;
+  targetYear: number;
+  confidence: number;
+  needsReview: true;
+  promptDe: string;
+  disclaimerDe: string;
+  noticeDe: string;
+  fields: Array<{
+    key: string;
+    labelDe: string;
+    value: string;
+    kind: 'stammdaten' | 'betrag' | 'flag';
+  }>;
+  lines: Array<{ key: string; labelDe: string; amount: number | null }>;
+  extractionNoteDe?: string | null;
+  fieldsUpdated?: string[];
+};
 
 type Props = {
   /** Tax year for prior return tagging / batch ids context */
@@ -34,8 +55,8 @@ export function PriorElsterUploadPanel({
   const overlayYear = belegeYear ?? new Date().getFullYear();
   const [busy, setBusy] = useState(false);
   const [phase, setPhase] = useState<'idle' | 'upload' | 'extract' | 'done'>('idle');
-  const [notice, setNotice] = useState<string | null>(null);
-  const [fieldsUpdated, setFieldsUpdated] = useState<string[]>([]);
+  const [bescheidPreview, setBescheidPreview] =
+    useState<BescheidClientPreview | null>(null);
   const [lastResult, setLastResult] = useState<BatchAutofillResult | null>(null);
 
   const runBatch = useCallback(
@@ -60,8 +81,7 @@ export function PriorElsterUploadPanel({
     async (files: File[]) => {
       if (!files.length || busy) return;
       setBusy(true);
-      setNotice(null);
-      setFieldsUpdated([]);
+      setBescheidPreview(null);
       setLastResult(null);
       setPhase('upload');
 
@@ -86,37 +106,25 @@ export function PriorElsterUploadPanel({
         }
 
         setPhase('extract');
-        // Profile first from prior return; skip Beleg-Zeilen for this pass
-        const result = await runBatch({
-          year,
-          mode: 'ids',
-          documentIds: ids,
-          reanalyze: true,
-          applyProfileRefresh: true,
-          applyTaxLines: false,
-          applyCalculator: false,
-          applyImmobilien: false,
-          applyHausgeld: false,
-        });
-        setLastResult(result);
-
-        const refreshed = Boolean(result.summary?.profileRefreshed);
-        const noticeText =
-          result.profileRefreshNotice ||
-          (refreshed ? PROFILE_REFRESH_NOTICE_DE : null);
-        setNotice(
-          noticeText ||
-            'Keine zuverlässigen Profilfelder erkannt — bitte manuell prüfen oder anderes PDF versuchen.'
-        );
-        setFieldsUpdated(result.profileFieldsUpdated || []);
-
-        if (refreshed) {
-          toast.success(PROFILE_REFRESH_NOTICE_DE);
-          onProfileUpdated?.();
-        } else {
-          toast.error(
-            'Erklärung hochgeladen — Profil kaum aktualisiert. Bitte prüfen oder anderes PDF versuchen.'
-          );
+        if (upData.bescheidImportPreview?.detected) {
+          setBescheidPreview(upData.bescheidImportPreview);
+          toast.success('Bescheid erkannt — bitte Vorschau prüfen und übernehmen');
+        } else if (ids[0]) {
+          // Fallback: server-side preview from stored text
+          const prevRes = await fetch('/api/tax/bescheid-import', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'preview', documentId: ids[0] }),
+          });
+          const prevData = await prevRes.json().catch(() => ({}));
+          if (prevRes.ok && prevData.preview?.detected) {
+            setBescheidPreview(prevData.preview);
+            toast.success('Bescheid erkannt — bitte Vorschau prüfen und übernehmen');
+          } else {
+            toast.error(
+              'Kein zuverlässiger Bescheid-Text erkannt (Scan ohne Textschicht?). Handy-Foto oder OCR-Flag prüfen.'
+            );
+          }
         }
         setPhase('done');
       } catch (err) {
@@ -126,7 +134,7 @@ export function PriorElsterUploadPanel({
         setBusy(false);
       }
     },
-    [busy, onProfileUpdated, runBatch, year]
+    [busy]
   );
 
   const rerunBelege = useCallback(async () => {
@@ -138,16 +146,13 @@ export function PriorElsterUploadPanel({
         year: overlayYear,
         mode: 'year',
         reanalyze: true,
-        applyProfileRefresh: true,
+        applyProfileRefresh: false,
         applyTaxLines: true,
         applyCalculator: true,
         applyImmobilien: true,
         applyHausgeld: true,
       });
       setLastResult(result);
-      if (result.profileRefreshNotice) {
-        setNotice(result.profileRefreshNotice);
-      }
       toast.success(
         `Belege ${overlayYear} erneut angewendet: ${result.summary.ok} ok / ${result.summary.error} Fehler — bitte prüfen`
       );
@@ -170,10 +175,13 @@ export function PriorElsterUploadPanel({
             Steuerprofil aus Vorjahr-Bescheid (bitte prüfen)
           </h3>
           <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">
-            PDF einer früheren ELSTER-Erklärung / Steuerbescheid hochladen. TaxDoc baut
-            daraus Stammdaten + eine virtuelle Jahr-Baseline (Referenz). Hilfsmittel /
+            PDF einer früheren ELSTER-Erklärung / Steuerbescheid hochladen. TaxDoc zeigt
+            zuerst eine Vorschau — Übernahme nur nach Bestätigung. Hilfsmittel /
             unverbindliche Schätzung — keine Steuerberatung, kein offizieller Bescheid,
             kein ELSTER-Auto-Submit.
+          </p>
+          <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+            Kontextjahr Upload-Tag: {year}. Orientierung zielt auf Folgejahr des Bescheids.
           </p>
         </div>
       </div>
@@ -250,27 +258,24 @@ export function PriorElsterUploadPanel({
       {busy && phase !== 'done' && (
         <p className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
           <Loader2 className="h-4 w-4 animate-spin" />
-          {phase === 'upload'
-            ? 'Upload …'
-            : 'Profil aus Erklärung extrahieren …'}
+          {phase === 'upload' ? 'Upload …' : 'Bescheid analysieren …'}
         </p>
       )}
 
-      {notice && (
-        <div className="rounded border border-teal-400 bg-teal-50 px-3 py-2 text-sm font-medium text-teal-950 dark:border-teal-700 dark:bg-teal-950/40 dark:text-teal-100">
-          {notice}
-          {fieldsUpdated.length > 0 && (
-            <p className="mt-1 text-xs font-normal opacity-90">
-              Felder: {fieldsUpdated.join(', ')}
-            </p>
-          )}
-        </div>
+      {bescheidPreview && (
+        <BescheidImportPrompt
+          preview={bescheidPreview}
+          onDismiss={() => setBescheidPreview(null)}
+          onApplied={() => {
+            onProfileUpdated?.();
+          }}
+        />
       )}
 
-      {lastResult?.summary?.profileRefreshed && (
+      {lastResult?.summary && (
         <p className="text-xs text-gray-600 dark:text-gray-400">
-          Tipp: Danach „Neuere Belege erneut anwenden“, damit aktuelle Belege das Profil
-          und die ELSTER-Vorbereitung darüberlegen. Unverbindlich — bitte prüfen.
+          Letzter Beleg-Lauf: {lastResult.summary.ok} ok / {lastResult.summary.error}{' '}
+          Fehler — unverbindlich, bitte prüfen.
         </p>
       )}
     </div>

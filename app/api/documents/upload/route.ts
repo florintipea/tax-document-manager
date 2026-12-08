@@ -27,8 +27,8 @@ import {
   mimeTypeForKind,
   validateUploadMagicBytes,
 } from "@/lib/security/file-magic";
-import { applyPriorElsterProfileRefresh } from "@/lib/tax/autofill-apply";
-import { PROFILE_REFRESH_NOTICE_DE } from "@/lib/tax/prior-elster-extract";
+import { looksLikePriorElster } from "@/lib/tax/prior-elster-extract";
+import { buildBescheidImportPreview } from "@/lib/tax/bescheid-import";
 import {
   decideTaxRelevance,
   taxRelevancePersistFields,
@@ -122,8 +122,8 @@ export async function POST(request: NextRequest) {
 
     const uploadedDocuments = [];
     const impactPreviews: ReturnType<typeof buildBelegImpactPreview>[] = [];
-    let profileRefreshNotice: string | null = null;
-    const profileFieldsUpdated: string[] = [];
+    const bescheidImportPreviews: ReturnType<typeof buildBescheidImportPreview>[] =
+      [];
     const skippedFiles: string[] = [];
     const contentDuplicates: Array<{
       fileName: string;
@@ -309,9 +309,12 @@ export async function POST(request: NextRequest) {
         fileEncryptedAtRest: writeResult.encrypted,
       };
 
-      const textForStore = extractedText.substring(0, 10000) || null;
+      // Keep full extract briefly for Bescheid preview (multi-page); store more for Bescheide.
+      const fullExtractedText = extractedText;
+      const looksBescheid = looksLikePriorElster(file.name, fullExtractedText);
+      const storeCap = looksBescheid ? 50_000 : 10_000;
+      const textForStore = fullExtractedText.substring(0, storeCap) || null;
       const contentHash = computeContentHash(textForStore || "");
-      // Keep only stored-size text for duplicate check + profile refresh.
       extractedText = textForStore || "";
       const encryptedExtract = textForStore
         ? protectPiiField(textForStore)
@@ -462,22 +465,23 @@ export async function POST(request: NextRequest) {
         })
       );
 
+      // Bescheid: preview only — user must confirm before profile/baseline write
       try {
-        const profileResult = await applyPriorElsterProfileRefresh({
-          userId,
-          fileName: file.name,
-          content: extractedText,
-          documentId: document.id,
-        });
-        if (profileResult.applied) {
-          profileRefreshNotice =
-            profileResult.notice || PROFILE_REFRESH_NOTICE_DE;
-          for (const f of profileResult.fieldsUpdated) {
-            if (!profileFieldsUpdated.includes(f)) profileFieldsUpdated.push(f);
+        if (looksBescheid) {
+          const preview = buildBescheidImportPreview(
+            file.name,
+            fullExtractedText,
+            {
+              documentId: document.id,
+              extractionNoteDe: extractionNote,
+            }
+          );
+          if (preview.detected) {
+            bescheidImportPreviews.push(preview);
           }
         }
-      } catch (profileErr) {
-        console.error("Prior ELSTER profile refresh on upload failed:", profileErr);
+      } catch (previewErr) {
+        console.error("Bescheid import preview on upload failed:", previewErr);
       }
 
       const duplicateMatch = await findExistingContentDuplicate(db, userId, {
@@ -592,6 +596,23 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Client-safe previews (no nested baseline/profileExtract blobs if huge)
+    const bescheidPreviewsForClient = bescheidImportPreviews.map((p) => ({
+      detected: p.detected,
+      documentId: p.documentId,
+      sourceYear: p.sourceYear,
+      targetYear: p.targetYear,
+      confidence: p.confidence,
+      needsReview: p.needsReview,
+      promptDe: p.promptDe,
+      disclaimerDe: p.disclaimerDe,
+      noticeDe: p.noticeDe,
+      fields: p.fields,
+      lines: p.lines,
+      extractionNoteDe: p.extractionNoteDe,
+      fieldsUpdated: p.profileExtract.fieldsUpdated,
+    }));
+
     return NextResponse.json({
       message: "Files uploaded successfully",
       documents: uploadedDocuments,
@@ -599,11 +620,11 @@ export async function POST(request: NextRequest) {
       skippedFiles,
       contentDuplicates,
       hasContentDuplicates: contentDuplicates.length > 0,
-      ...(profileRefreshNotice
+      bescheidImportPreviews: bescheidPreviewsForClient,
+      ...(bescheidPreviewsForClient[0]
         ? {
-            profileRefreshNotice,
-            profileFieldsUpdated,
-            profileRefreshed: true,
+            bescheidImportPreview: bescheidPreviewsForClient[0],
+            profileRefreshPendingConfirm: true,
           }
         : {}),
     });

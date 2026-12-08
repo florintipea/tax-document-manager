@@ -7,6 +7,7 @@
 import { extractLabeledAmount } from '@/lib/tax/extract-euro';
 import {
   extractPriorElsterProfile,
+  inferBescheidSourceYear,
   PROFILE_REFRESH_NOTICE_DE,
   type PriorElsterProfileExtract,
 } from '@/lib/tax/prior-elster-extract';
@@ -33,7 +34,11 @@ export interface VirtualBescheidPriorTotals {
   festgesetzteSteuer?: number | null;
   erstattungOderNachzahlung?: number | null;
   bruttoArbeitslohn?: number | null;
+  summeEinkuenfte?: number | null;
   lohnsteuer?: number | null;
+  kirchensteuer?: number | null;
+  solidaritaetszuschlag?: number | null;
+  vorauszahlungen?: number | null;
 }
 
 export interface ProfileFieldMetaEntry {
@@ -71,18 +76,9 @@ function line(
   };
 }
 
-function inferBescheidYear(fileName: string, content: string): number | null {
-  const m =
-    `${fileName} ${content}`.match(
-      /(?:Veranlagungszeitraum|Bescheid\s+für(?:\s+das)?\s+Jahr|Einkommensteuer\s+)(20\d{2})/i
-    ) || `${fileName} ${content}`.match(/\b(20[1-2]\d)\b/);
-  if (!m?.[1]) return null;
-  const y = parseInt(m[1], 10);
-  return y >= 2000 && y <= 2100 ? y : null;
-}
-
 /**
  * Build unofficial year baseline from prior ELSTER / Steuerbescheid text.
+ * Baseline year = Bescheid/Veranlagungsjahr (cockpit for Y uses baseline Y-1).
  */
 export function buildVirtualYearBaseline(
   fileName: string,
@@ -92,7 +88,8 @@ export function buildVirtualYearBaseline(
   const text = content || '';
   const profileExtract = extractPriorElsterProfile(fileName, text);
   const year =
-    inferBescheidYear(fileName, text) ??
+    profileExtract.sourceYear ??
+    inferBescheidSourceYear(fileName, text) ??
     opts?.fallbackYear ??
     new Date().getFullYear() - 1;
 
@@ -114,17 +111,29 @@ export function buildVirtualYearBaseline(
 
   const brutto =
     profileExtract.employmentIncome ??
-    extractLabeledAmount(text, /Bruttoarbeitslohn|Summe\s+der\s+Einkünfte/) ??
+    extractLabeledAmount(text, /Bruttoarbeitslohn/) ??
+    null;
+  const summeEinkuenfte =
+    profileExtract.summeEinkuenfte ??
+    extractLabeledAmount(
+      text,
+      /Summe\s+der\s+Einkünfte|Gesamtbetrag\s+der\s+Einkünfte/
+    ) ??
     null;
   const lohnsteuer =
     profileExtract.taxWithheld ??
     extractLabeledAmount(text, /Lohnsteuer|einbehaltene\s+Lohnsteuer/) ??
     null;
   const festgesetzt =
+    profileExtract.festgesetzteEinkommensteuer ??
     extractLabeledAmount(
       text,
       /festgesetzte\s+Einkommensteuer|Einkommensteuer\s+festgesetzt|festgesetzte\s+Steuer/
-    ) ?? null;
+    ) ??
+    null;
+  const kirchensteuer = profileExtract.kirchensteuer ?? null;
+  const soli = profileExtract.solidaritaetszuschlag ?? null;
+  const vorauszahlungen = profileExtract.vorauszahlungen ?? null;
   const nachzahlung =
     extractLabeledAmount(
       text,
@@ -140,7 +149,26 @@ export function buildVirtualYearBaseline(
 
   const lines: VirtualBescheidLine[] = [
     line('brutto_arbeitslohn', 'Bruttoarbeitslohn (Referenz)', brutto, brutto != null ? 0.7 : 0.3),
+    line(
+      'summe_einkuenfte',
+      'Summe der Einkünfte (Referenz)',
+      summeEinkuenfte,
+      summeEinkuenfte != null ? 0.7 : 0.3
+    ),
     line('lohnsteuer', 'Lohnsteuer einbehalten (Referenz)', lohnsteuer, lohnsteuer != null ? 0.7 : 0.3),
+    line(
+      'kirchensteuer',
+      'Kirchensteuer (Referenz)',
+      kirchensteuer,
+      kirchensteuer != null ? 0.6 : 0.25
+    ),
+    line('soli', 'Solidaritätszuschlag (Referenz)', soli, soli != null ? 0.6 : 0.25),
+    line(
+      'vorauszahlungen',
+      'Vorauszahlungen (Referenz)',
+      vorauszahlungen,
+      vorauszahlungen != null ? 0.6 : 0.25
+    ),
     line('werbungskosten', 'Werbungskosten / Pauschale (Referenz)', werbungskosten, werbungskosten != null ? 0.55 : 0.25),
     line('sonderausgaben', 'Sonderausgaben (Referenz)', sonderausgaben, sonderausgaben != null ? 0.5 : 0.25),
     line(
