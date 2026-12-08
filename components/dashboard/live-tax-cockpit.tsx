@@ -115,7 +115,7 @@ export function LiveTaxCockpitPanel() {
             <Metric
               label="Abzüge / mögliche Minderung"
               value={eur(cockpit.deductionTotals.total)}
-              hint={`WK ${eur(cockpit.deductionTotals.werbungskosten)} · SA ${eur(cockpit.deductionTotals.sonderausgaben)} · AGB/Gesundheit ${eur(cockpit.deductionTotals.aussergewoehnlicheBelastungen)}`}
+              hint="Summe typischerweise abziehbarer Positionen (unverbindlich)"
             />
             <Metric
               label="Pauschalen (Referenz)"
@@ -126,6 +126,12 @@ export function LiveTaxCockpitPanel() {
 
           <div className="mb-4 flex flex-wrap gap-3 text-xs text-gray-600 dark:text-gray-400">
             <span>
+              Land: <strong>{cockpit.country}</strong>
+              {cockpit.catalogCompleteness !== 'full'
+                ? ` · Katalog ${cockpit.catalogCompleteness}`
+                : ''}
+            </span>
+            <span>
               Bestätigt relevant: <strong>{cockpit.buckets.relevantConfirmed}</strong>
             </span>
             <span>
@@ -135,6 +141,44 @@ export function LiveTaxCockpitPanel() {
               Nicht relevant: <strong>{cockpit.buckets.notRelevant}</strong>
             </span>
           </div>
+
+          {cockpit.incompleteNoticeDe && (
+            <p className="mb-3 text-xs text-amber-800 dark:text-amber-200">
+              {cockpit.incompleteNoticeDe}
+            </p>
+          )}
+
+          {cockpit.deductibleBuckets?.length > 0 && (
+            <div className="mb-4 overflow-x-auto rounded border border-gray-100 dark:border-gray-700">
+              <table className="min-w-full text-left text-xs">
+                <thead className="bg-gray-50 dark:bg-gray-900/40">
+                  <tr>
+                    <th className="px-3 py-2 font-medium">Abzugs-Bucket</th>
+                    <th className="px-3 py-2 font-medium">Summe</th>
+                    <th className="px-3 py-2 font-medium">Hinweis</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {cockpit.deductibleBuckets.map((b) => (
+                    <tr
+                      key={b.bucket}
+                      className="border-t border-gray-100 dark:border-gray-700"
+                    >
+                      <td className="px-3 py-1.5">
+                        {b.labelDe}
+                        <span className="ml-1 text-gray-400">({b.docCount})</span>
+                      </td>
+                      <td className="px-3 py-1.5">{eur(b.amount)}</td>
+                      <td className="max-w-xs px-3 py-1.5 text-gray-500">
+                        {b.caveatDe ||
+                          'Typischerweise abziehbar — bitte prüfen / abhängig von Voraussetzungen'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
 
           {cockpit.baselineNoticeDe && (
             <p className="mb-3 text-xs text-gray-500 dark:text-gray-400">

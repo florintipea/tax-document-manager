@@ -1,8 +1,14 @@
 /**
  * Tax-relevance gate (Freigabe 1–6).
  * Default: unclear — never counted in finance / missing-docs totals until relevant.
+ * Country-aware deductible catalog suggests relevance for deductible buckets.
  * Hilfsmittel only — no Steuerberatung, no ELSTER auto-submit.
  */
+
+import {
+  isExpenseDeductibleBucket,
+  matchDeductibleBucket,
+} from '@/lib/tax/deductible-catalog';
 
 export const TAX_RELEVANT_STATUSES = [
   'relevant',
@@ -83,9 +89,11 @@ export function decideTaxRelevance(input: {
   fileName: string;
   content?: string | null;
   category?: string | null;
+  taxCategory?: string | null;
+  country?: string | null;
   aiSaysRelevant?: boolean | null;
   aiConfidence?: number | null;
-  /** When true, amount was extracted — enables Apotheke soft-relevant path */
+  /** When true, amount was extracted — enables soft-relevant deductible path */
   hasExtractedAmount?: boolean | null;
 }): TaxRelevanceDecision {
   const blob = `${input.fileName}\n${input.content || ''}\n${input.category || ''}`;
@@ -108,9 +116,56 @@ export function decideTaxRelevance(input: {
     }
   }
 
-  // Apotheke/Gesundheit with amount → tax-relevant candidate (soft if confident)
+  const deductible = matchDeductibleBucket({
+    country: input.country,
+    fileName: input.fileName,
+    content: input.content,
+    categoryName: input.category,
+    taxCategory: input.taxCategory,
+  });
+
+  // Any catalog deductible / income / tax_payment with amount → soft-relevant path
+  if (
+    deductible.suggestTaxRelevant &&
+    hasAmount &&
+    deductible.bucket !== 'unclear'
+  ) {
+    const confidence = Math.max(
+      isExpenseDeductibleBucket(deductible.bucket) ? 0.86 : 0.8,
+      confAi
+    );
+    const soft = confidence >= COCKPIT_SOFT_CONFIRM_THRESHOLD;
+    const expense = isExpenseDeductibleBucket(deductible.bucket);
+    return {
+      status: soft ? 'relevant' : 'unclear',
+      confidence,
+      source: soft ? 'soft' : 'rules',
+      reasonDe: soft
+        ? `${deductible.labelDe} mit Betrag — vorläufig relevant (${expense ? 'geschätzte absetzbare Position' : 'Steuerprofil/Cockpit'}, unverbindlich, Undo möglich)`
+        : `${deductible.labelDe} mit Betrag — bitte als steuerrelevant bestätigen (typischerweise abziehbar / bitte prüfen)`,
+      softConfirmCockpit: soft && expense,
+      junkSuggested: false,
+    };
+  }
+
+  // Deductible pattern without amount → review, no fake reduction
+  if (
+    deductible.suggestTaxRelevant &&
+    !hasAmount &&
+    isExpenseDeductibleBucket(deductible.bucket)
+  ) {
+    return {
+      status: 'unclear',
+      confidence: Math.min(0.55, confAi),
+      source: 'rules',
+      reasonDe: `${deductible.labelDe} erkannt, aber kein Betrag — bitte prüfen (keine geschätzte Minderung ohne Betrag)`,
+      softConfirmCockpit: false,
+      junkSuggested: false,
+    };
+  }
+
+  // Legacy Apotheke helper still covered by catalog; keep strong-tax fallback
   if (isHealthWithAmount(blob, hasAmount)) {
-    // Pharmacy + amount: bias toward soft-relevant so dashboard updates live (Undo easy)
     const confidence = Math.max(0.86, confAi);
     const soft = confidence >= COCKPIT_SOFT_CONFIRM_THRESHOLD;
     return {
@@ -121,22 +176,6 @@ export function decideTaxRelevance(input: {
         ? 'Apotheke/Gesundheit mit Betrag — vorläufig relevant für Außergewöhnliche Belastungen (zumutbare Belastung prüfen, Undo möglich)'
         : 'Apotheke/Gesundheit mit Betrag — bitte als steuerrelevant bestätigen (Zumutbarkeit prüfen)',
       softConfirmCockpit: soft,
-      junkSuggested: false,
-    };
-  }
-
-  // Health without amount → review, no fake reduction
-  if (
-    /apotheke|pharmacy|apothekenbeleg|arzt|gesundheit|medizin/i.test(blob) &&
-    !hasAmount
-  ) {
-    return {
-      status: 'unclear',
-      confidence: Math.min(0.55, confAi),
-      source: 'rules',
-      reasonDe:
-        'Apotheke/Gesundheit erkannt, aber kein Betrag — bitte prüfen (keine geschätzte Minderung ohne Betrag)',
-      softConfirmCockpit: false,
       junkSuggested: false,
     };
   }

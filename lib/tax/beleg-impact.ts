@@ -1,18 +1,16 @@
 /**
- * Immediate post-upload impact preview for a single Beleg.
- * Honest labels: „geschätzte absetzbare Position / mögliche Steuerminderung (unverbindlich)“.
- * Never claims official tax reduction.
+ * Immediate post-upload impact preview for any potentially deductible Beleg.
+ * Country-aware via deductible catalog. Honest labels only.
  */
 
 import {
-  isHealthReceiptText,
-  healthReceiptLabels,
-  ZUMUTBARE_BELASTUNG_HINT_DE,
-} from '@/lib/tax/health-receipt';
-import { mapBelegToElster } from '@/lib/tax/beleg-to-elster';
+  isExpenseDeductibleBucket,
+  matchDeductibleBucket,
+  type DeductibleBucketId,
+} from '@/lib/tax/deductible-catalog';
 
 export const IMPACT_DISCLAIMER_DE =
-  'Geschätzte absetzbare Position / mögliche Steuerminderung (unverbindlich). Hilfsmittel — keine Steuerberatung, kein offizieller Bescheid, kein ELSTER-Auto-Submit.';
+  'Geschätzte absetzbare Position / mögliche Steuerminderung (unverbindlich). Typischerweise abziehbar — bitte prüfen, abhängig von Voraussetzungen. Keine Steuerberatung, kein offizieller Bescheid, kein ELSTER-Auto-Submit.';
 
 export interface BelegImpactPreview {
   documentId: string;
@@ -21,19 +19,21 @@ export interface BelegImpactPreview {
   amountMissing: boolean;
   categoryLabelDe: string;
   taxCategory: string | null;
+  deductibleBucket: DeductibleBucketId;
   anlageHintDe: string | null;
   taxRelevantStatus: string;
   cockpitIncluded: boolean;
-  /** Increase in deductible pool shown in cockpit */
   deductionIncrease: number | null;
-  /** Rough tax-saving estimate only when marginal rate known — else null */
   roughTaxSavingEstimate: number | null;
   roughTaxSavingNoteDe: string | null;
   effectLabelDe: string;
+  typicallyDeductibleNoteDe: string;
   caveatDe: string | null;
   needsReview: boolean;
   disclaimerDe: string;
   isHealthReceipt: boolean;
+  catalogCompleteness: string;
+  incompleteNoticeDe: string | null;
 }
 
 /**
@@ -49,18 +49,16 @@ export function buildBelegImpactPreview(input: {
   taxAmount?: number | null;
   taxRelevantStatus?: string | null;
   cockpitIncluded?: boolean;
+  country?: string | null;
   /** Optional marginal rate 0–1 from calculator (e.g. 0.3) */
   marginalRate?: number | null;
 }): BelegImpactPreview {
-  const health = isHealthReceiptText(
-    input.fileName,
-    input.content,
-    input.categoryName
-  );
-  const labels = healthReceiptLabels();
-  const mapping = mapBelegToElster(input.categoryName || input.taxCategory, {
+  const match = matchDeductibleBucket({
+    country: input.country,
     fileName: input.fileName,
-    content: input.content || undefined,
+    content: input.content,
+    categoryName: input.categoryName,
+    taxCategory: input.taxCategory,
   });
 
   const amount =
@@ -68,21 +66,16 @@ export function buildBelegImpactPreview(input: {
       ? Math.abs(input.taxAmount)
       : null;
   const amountMissing = amount == null || amount <= 0;
+  const isHealth =
+    match.bucket === 'aussergewoehnliche_belastungen' &&
+    /gesundheit|apotheke|arzt|medizin/i.test(
+      `${input.fileName} ${input.content || ''} ${match.labelDe}`
+    );
 
-  const categoryLabelDe = health
-    ? labels.fieldLabelDe
-    : mapping.fieldLabelDe ||
-      mapping.storageCategory ||
-      input.categoryName ||
-      'Unklar';
-
-  const taxCategory = health
-    ? labels.taxCategory
-    : input.taxCategory || mapping.taxLineCategory || null;
-
-  const anlageHintDe = health
-    ? labels.anlage
-    : mapping.anlage || null;
+  const taxCategory =
+    input.taxCategory ||
+    match.entry?.taxCategoryAliases?.[0] ||
+    null;
 
   let deductionIncrease: number | null = null;
   let roughTaxSavingEstimate: number | null = null;
@@ -91,14 +84,19 @@ export function buildBelegImpactPreview(input: {
     'Noch kein Betrag — bitte prüfen, keine geschätzte Minderung.';
   let needsReview = true;
 
-  if (!amountMissing) {
+  const expenseLike = isExpenseDeductibleBucket(match.bucket);
+
+  if (!amountMissing && expenseLike) {
     deductionIncrease = amount;
     effectLabelDe =
       'Geschätzte absetzbare Position +' +
       formatEur(amount) +
+      ' · ' +
+      match.labelDe +
       ' (unverbindlich)';
     needsReview =
-      (input.taxRelevantStatus || 'unclear') !== 'relevant' || health;
+      (input.taxRelevantStatus || 'unclear') !== 'relevant' ||
+      Boolean(match.caveatDe);
 
     const rate =
       typeof input.marginalRate === 'number' &&
@@ -110,6 +108,16 @@ export function buildBelegImpactPreview(input: {
       roughTaxSavingEstimate = Math.round(amount * rate * 100) / 100;
       roughTaxSavingNoteDe = `Grobe Orientierung (~${Math.round(rate * 100)} % Grenzsteuersatz): mögliche Steuerminderung ca. ${formatEur(roughTaxSavingEstimate)} — unverbindlich, keine offizielle Minderung.`;
     }
+  } else if (!amountMissing && match.kind === 'income') {
+    effectLabelDe =
+      'Einkünfte +' +
+      formatEur(amount) +
+      ' — fließt in Steuerlast-Schätzung (kein Abzugsbeleg).';
+    needsReview = (input.taxRelevantStatus || 'unclear') !== 'relevant';
+  } else if (!amountMissing && match.kind === 'tax_payment') {
+    effectLabelDe =
+      'Steuerzahlung / Anrechnung +' + formatEur(amount) + ' (unverbindlich).';
+    needsReview = (input.taxRelevantStatus || 'unclear') !== 'relevant';
   }
 
   return {
@@ -117,19 +125,23 @@ export function buildBelegImpactPreview(input: {
     fileName: input.fileName,
     amount,
     amountMissing,
-    categoryLabelDe,
+    categoryLabelDe: match.labelDe,
     taxCategory,
-    anlageHintDe,
+    deductibleBucket: match.bucket,
+    anlageHintDe: match.labelDe,
     taxRelevantStatus: input.taxRelevantStatus || 'unclear',
     cockpitIncluded: Boolean(input.cockpitIncluded),
     deductionIncrease,
     roughTaxSavingEstimate,
     roughTaxSavingNoteDe,
     effectLabelDe,
-    caveatDe: health ? ZUMUTBARE_BELASTUNG_HINT_DE : null,
+    typicallyDeductibleNoteDe: match.typicallyDeductibleNoteDe,
+    caveatDe: match.caveatDe,
     needsReview,
     disclaimerDe: IMPACT_DISCLAIMER_DE,
-    isHealthReceipt: health,
+    isHealthReceipt: isHealth,
+    catalogCompleteness: match.completeness,
+    incompleteNoticeDe: match.incompleteNoticeDe,
   };
 }
 

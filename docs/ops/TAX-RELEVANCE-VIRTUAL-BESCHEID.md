@@ -29,14 +29,26 @@ Dashboard-Panel zeigt aus bestätigten/relevanten Belegen + Profil + Rechner-Ent
 - Soft-Confirm bei hoher Konfidenz + Undo
 - Rechtlicher Banner immer sichtbar
 
-### Apothekenbeleg-Flow
+### Apothekenbeleg-Flow (Beispiel für alle Abzugs-Buckets)
 
 1. Upload `Apothekenbeleg_….pdf` (oder Dateiname/Text mit Apotheke/Arzt/Gesundheit).
-2. Klassifikation → Kategorie **Gesundheits- / Apothekenkosten**, `taxCategory=gesundheit`, Anlage-Hinweis **Außergewöhnliche Belastungen**.
+2. Klassifikation über **Country Deductible Catalog** → Bucket `aussergewoehnliche_belastungen`, `taxCategory=gesundheit`.
 3. Betrag extrahiert → Vorschlag **relevant** (soft bei Konfidenz ≥ 0,85) → Sofort-Effekt-Karte: Belegbetrag → Kategorie → **geschätzte absetzbare Position / mögliche Steuerminderung (unverbindlich)**.
 4. Hinweis **zumutbare Belastung** kurz anzeigen.
 5. Ohne Betrag → `unclear`, **keine** Fake-Minderung.
-6. Dashboard-Cockpit aktualisiert Abzüge (AGB), sobald Status `relevant` + `cockpitIncluded`.
+6. Dashboard-Cockpit aktualisiert den Bucket, sobald Status `relevant` + `cockpitIncluded`.
+
+Gleiches Muster für **alle** katalogisierten Abzüge (WK, SA, Vorsorge, §35a, Kinderbetreuung, V&V, Spenden, …) — landesspezifisch.
+
+## Country Deductible Catalog
+
+| Land | Completeness | Pfad |
+|------|--------------|------|
+| DE | `full` | `lib/tax/deductible-catalog/de.ts` |
+| AT, CH | `partial` | stubs |
+| US, CA, RO, ES, GR | `stub` | stubs |
+
+UI-Copy: nie „laut Gesetz garantiert abziehbar“ — immer **„typischerweise abziehbar / bitte prüfen / abhängig von Voraussetzungen“**.
 
 ## Accuracy note (Ops)
 

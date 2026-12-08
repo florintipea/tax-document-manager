@@ -130,9 +130,17 @@ export function BelegImpactCard({ impacts, onDismiss, onConfirmed }: Props) {
               </div>
             )}
 
+            <p className="mt-2 text-[11px] leading-snug text-gray-600 dark:text-gray-300">
+              {impact.typicallyDeductibleNoteDe}
+            </p>
             {impact.caveatDe && (
-              <p className="mt-2 text-[11px] leading-snug text-gray-500 dark:text-gray-400">
+              <p className="mt-1 text-[11px] leading-snug text-gray-500 dark:text-gray-400">
                 {impact.caveatDe}
+              </p>
+            )}
+            {impact.incompleteNoticeDe && (
+              <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300">
+                {impact.incompleteNoticeDe}
               </p>
             )}
             <p className="mt-1 text-[11px] text-gray-400">{impact.disclaimerDe}</p>

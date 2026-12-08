@@ -26,6 +26,7 @@ export async function GET(request: NextRequest) {
       db.user.findUnique({
         where: { id: userId },
         select: {
+          country: true,
           calculatorDraft: true,
           steuerklasse: true,
           deFilingMode: true,
@@ -59,6 +60,7 @@ export async function GET(request: NextRequest) {
 
     const cockpit = buildLiveTaxCockpit({
       year,
+      country: user.country || 'DE',
       documents: documents.map((d) => ({
         id: d.id,
         year: d.year,

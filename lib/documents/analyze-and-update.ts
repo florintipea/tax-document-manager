@@ -24,6 +24,7 @@ import {
   healthReceiptLabels,
   isHealthReceiptText,
 } from '@/lib/tax/health-receipt';
+import { matchDeductibleBucket } from '@/lib/tax/deductible-catalog';
 
 type DbDocument = {
   id: string;
@@ -105,6 +106,19 @@ export async function analyzeAndUpdateDocument(
     Number.isFinite(analysis.taxAmount) &&
     Math.abs(analysis.taxAmount) > 0;
 
+  const deductibleMatch = matchDeductibleBucket({
+    country,
+    fileName: document.originalName || document.name,
+    content: textForStore,
+    categoryName: analysis.category,
+    taxCategory: analysis.taxCategory,
+  });
+  if (
+    deductibleMatch.entry?.taxCategoryAliases?.[0] &&
+    !analysis.taxCategory
+  ) {
+    analysis.taxCategory = deductibleMatch.entry.taxCategoryAliases[0];
+  }
   if (
     isHealthReceiptText(
       document.originalName || document.name,
@@ -118,12 +132,19 @@ export async function analyzeAndUpdateDocument(
       health.categoryHintDe,
       ...(analysis.suggestions || []),
     ];
+  } else if (deductibleMatch.bucket !== 'unclear') {
+    analysis.suggestions = [
+      deductibleMatch.typicallyDeductibleNoteDe,
+      ...(analysis.suggestions || []),
+    ];
   }
 
   const relevance = decideTaxRelevance({
     fileName: document.originalName || document.name,
     content: textForStore,
     category: analysis.category || analysis.taxCategory,
+    taxCategory: analysis.taxCategory,
+    country,
     aiSaysRelevant: analysis.isTaxRelevant,
     aiConfidence: analysis.confidence,
     hasExtractedAmount,

@@ -38,6 +38,7 @@ import {
   isHealthReceiptText,
 } from "@/lib/tax/health-receipt";
 import { buildBelegImpactPreview } from "@/lib/tax/beleg-impact";
+import { matchDeductibleBucket } from "@/lib/tax/deductible-catalog";
 import { protectPiiField } from "@/lib/security/field-crypto";
 import { writeDocumentFile } from "@/lib/security/file-crypto";
 import {
@@ -263,12 +264,30 @@ export async function POST(request: NextRequest) {
         Number.isFinite(analysis.taxAmount) &&
         Math.abs(analysis.taxAmount) > 0;
 
-      // Apotheke/Gesundheit → taxCategory gesundheit (außergewöhnliche Belastungen)
+      // Country deductible catalog → taxCategory + bucket hint
+      const deductibleMatch = matchDeductibleBucket({
+        country,
+        fileName: file.name,
+        content: textForStore,
+        categoryName: analysis.category,
+        taxCategory: analysis.taxCategory,
+      });
+      if (
+        deductibleMatch.entry?.taxCategoryAliases?.[0] &&
+        !analysis.taxCategory
+      ) {
+        analysis.taxCategory = deductibleMatch.entry.taxCategoryAliases[0];
+      }
       if (isHealthReceiptText(file.name, textForStore, analysis.category)) {
         const health = healthReceiptLabels();
         analysis.taxCategory = health.taxCategory;
         analysis.suggestions = [
           health.categoryHintDe,
+          ...(analysis.suggestions || []),
+        ];
+      } else if (deductibleMatch.bucket !== "unclear") {
+        analysis.suggestions = [
+          deductibleMatch.typicallyDeductibleNoteDe,
           ...(analysis.suggestions || []),
         ];
       }
@@ -277,6 +296,8 @@ export async function POST(request: NextRequest) {
         fileName: file.name,
         content: textForStore,
         category: analysis.category || analysis.taxCategory,
+        taxCategory: analysis.taxCategory,
+        country,
         aiSaysRelevant: analysis.isTaxRelevant,
         aiConfidence: analysis.confidence,
         hasExtractedAmount,
@@ -368,6 +389,7 @@ export async function POST(request: NextRequest) {
           taxAmount: document.taxAmount,
           taxRelevantStatus: document.taxRelevantStatus,
           cockpitIncluded: document.cockpitIncluded,
+          country,
         })
       );
 

@@ -80,7 +80,7 @@ describe('Apotheke classification + impact', () => {
     expect(impact.amountMissing).toBe(false);
     expect(impact.deductionIncrease).toBe(24.9);
     expect(impact.roughTaxSavingEstimate).toBeCloseTo(7.47, 1);
-    expect(impact.caveatDe).toMatch(/zumutbaren Belastung/i);
+    expect(impact.caveatDe).toMatch(/zumutbare Belastung/i);
     expect(impact.effectLabelDe).toMatch(/absetzbare Position/i);
   });
 
