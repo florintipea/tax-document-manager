@@ -4,7 +4,6 @@
  */
 
 import {
-  extractPriorElsterProfile,
   PROFILE_REFRESH_NOTICE_DE,
   type PriorElsterProfileExtract,
 } from '@/lib/tax/prior-elster-extract';
@@ -13,6 +12,7 @@ import {
   VIRTUAL_BESCHEID_NOTICE_DE,
   type VirtualYearBaselinePayload,
 } from '@/lib/tax/virtual-bescheid';
+import { extractPriorElsterAcrossPages } from '@/lib/tax/merge-page-extracts';
 
 export const BESCHEID_IMPORT_PROMPT_DE =
   'Daten aus Vorjahr-Bescheid übernehmen?';
@@ -43,6 +43,8 @@ export interface BescheidImportPreview {
   profileExtract: PriorElsterProfileExtract;
   baseline: VirtualYearBaselinePayload;
   extractionNoteDe?: string | null;
+  pageCount?: number | null;
+  pagesProcessed?: number | null;
 }
 
 function formatValue(v: unknown): string {
@@ -78,14 +80,29 @@ export function buildBescheidImportPreview(
     documentId?: string;
     extractionNoteDe?: string | null;
     fallbackSourceYear?: number;
+    pages?: Array<{ page: number; text: string }>;
+    pageCount?: number | null;
+    pagesProcessed?: number | null;
   }
 ): BescheidImportPreview {
+  const pages = opts?.pages?.filter((p) => p.text.trim()) ?? [];
+  const mergedFromPages =
+    pages.length > 0
+      ? extractPriorElsterAcrossPages(fileName, pages, content || undefined)
+      : null;
+
   const baseline = buildVirtualYearBaseline(fileName, content, {
     fallbackYear: opts?.fallbackSourceYear ?? new Date().getFullYear() - 1,
+    profileOverride: mergedFromPages ?? undefined,
   });
   const pe = baseline.profileExtract;
   const sourceYear = baseline.year;
   const targetYear = sourceYear + 1;
+  const pagesProcessed =
+    opts?.pagesProcessed ??
+    mergedFromPages?.pagesProcessed ??
+    (pages.length || null);
+  const pageCount = opts?.pageCount ?? pagesProcessed;
 
   const fields: BescheidImportFieldPreview[] = [
     field('vorname', 'Vorname', pe.vorname, 'stammdaten'),
@@ -110,6 +127,15 @@ export function buildBescheidImportPreview(
     field('hasCapitalIncome', 'Kapitalerträge erkannt', pe.hasCapitalIncome, 'flag'),
   ].filter(Boolean) as BescheidImportFieldPreview[];
 
+  const pageNote =
+    pagesProcessed != null
+      ? ` Seiten verarbeitet: ${pagesProcessed}${
+          pageCount != null && pageCount !== pagesProcessed
+            ? ` / ${pageCount}`
+            : ''
+        }.`
+      : '';
+
   return {
     detected: baseline.detected,
     documentId: opts?.documentId,
@@ -120,7 +146,7 @@ export function buildBescheidImportPreview(
     promptDe: BESCHEID_IMPORT_PROMPT_DE,
     disclaimerDe: BESCHEID_IMPORT_DISCLAIMER_DE,
     noticeDe: baseline.detected
-      ? `${VIRTUAL_BESCHEID_NOTICE_DE} ${PROFILE_REFRESH_NOTICE_DE} Orientierung für ${targetYear} aus Bescheid ${sourceYear}.`
+      ? `${VIRTUAL_BESCHEID_NOTICE_DE} ${PROFILE_REFRESH_NOTICE_DE} Orientierung für ${targetYear} aus Bescheid ${sourceYear}.${pageNote}`
       : baseline.noticeDe,
     fields,
     lines: baseline.lines.map((l) => ({
@@ -131,5 +157,7 @@ export function buildBescheidImportPreview(
     profileExtract: pe,
     baseline,
     extractionNoteDe: opts?.extractionNoteDe ?? null,
+    pageCount: pageCount ?? null,
+    pagesProcessed: pagesProcessed ?? null,
   };
 }

@@ -83,10 +83,15 @@ function line(
 export function buildVirtualYearBaseline(
   fileName: string,
   content?: string | null,
-  opts?: { fallbackYear?: number }
+  opts?: {
+    fallbackYear?: number;
+    /** Pre-merged extract (e.g. page-wise merge) — skips single-pass heuristic */
+    profileOverride?: PriorElsterProfileExtract;
+  }
 ): VirtualYearBaselinePayload {
   const text = content || '';
-  const profileExtract = extractPriorElsterProfile(fileName, text);
+  const profileExtract =
+    opts?.profileOverride ?? extractPriorElsterProfile(fileName, text);
   const year =
     profileExtract.sourceYear ??
     inferBescheidSourceYear(fileName, text) ??

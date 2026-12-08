@@ -49,8 +49,9 @@ export async function analyzeAndUpdateDocument(
     ? computeContentHash(extractedText)
     : null;
 
-  // Avoid loading full PDFs into RAM when text is already stored (Starter ~512MB).
-  const needsFileRead = !extractedText;
+  // Always re-read PDFs so multi-page extracts aren't stuck on an old 10k truncate.
+  const isPdf = (document.mimeType || '').toLowerCase().includes('pdf');
+  const needsFileRead = !extractedText || isPdf;
   const filePath = resolveDocumentFilePath(document.userId, document.fileUrl);
   if (filePath && needsFileRead) {
     let buffer: Buffer | null = null;
@@ -65,9 +66,17 @@ export async function analyzeAndUpdateDocument(
           ? computeContentHash(extractedText)
           : contentHash;
         const note = extractionNoteSuggestion(extracted.note, language);
-        if (note) {
-          // Attached after analysis below
-          (document as { _extractNote?: string })._extractNote = note;
+        const pageHint =
+          extracted.pagesProcessed != null && extracted.pagesProcessed > 0
+            ? `PDF: ${extracted.pagesProcessed} Seite(n) verarbeitet${
+                extracted.pageCount != null
+                  ? ` (Dokument: ${extracted.pageCount})`
+                  : ''
+              }.`
+            : null;
+        const combined = [pageHint, note].filter(Boolean).join(' ');
+        if (combined) {
+          (document as { _extractNote?: string })._extractNote = combined;
         }
       } catch (error) {
         console.error('Failed to extract text during reanalysis:', error);
@@ -96,7 +105,12 @@ export async function analyzeAndUpdateDocument(
     categoryId = await findOrCreateCategory(db, analysis.category, country);
   }
 
-  const textForStore = extractedText.substring(0, 10000) || null;
+  const storeCap = /bescheid|elster|festsetzung/i.test(
+    `${document.originalName || ''} ${document.name || ''} ${extractedText.slice(0, 400)}`
+  )
+    ? 250_000
+    : 100_000;
+  const textForStore = extractedText.substring(0, storeCap) || null;
   // Release long extract before DB write + profile refresh.
   extractedText = textForStore || '';
   const encryptedExtract = textForStore ? protectPiiField(textForStore) : null;

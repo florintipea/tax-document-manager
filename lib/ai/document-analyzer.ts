@@ -82,7 +82,17 @@ export class DocumentAnalyzer {
           ? `Use exactly one of these German categories: ${deBelegCategoryHint()}`
           : 'Use categories such as W-2 Forms, 1099 Forms, Receipts, Invoices, Bank Statements, Pay Stubs, Other';
 
-      const untrustedBlock = wrapUntrustedDocumentForPrompt(fileContent, 2000);
+      // Classification prompt: sample start + end so multi-page Bescheid totals aren't lost.
+      // Structured Bescheid fields use full-text / per-page merge outside this AI call.
+      const raw = fileContent || '';
+      const head = raw.slice(0, 6000);
+      const tail =
+        raw.length > 9000 ? raw.slice(-3000) : raw.length > 6000 ? raw.slice(6000) : '';
+      const forAi =
+        tail && !head.includes(tail)
+          ? `${head}\n\n--- [… mittlere Seiten gekürzt für KI …] ---\n\n${tail}`
+          : head;
+      const untrustedBlock = wrapUntrustedDocumentForPrompt(forAi, 12_000);
       const prompt = `Analyze this tax document for country ${country} and provide JSON with:
 1. isTaxRelevant: boolean
 2. category: string (${categoryHint})
@@ -183,7 +193,7 @@ ${untrustedBlock}`;
             ? ['KI-Vorschlag / unverbindlich — bitte prüfen. Keine Auto-Abgabe.']
             : []),
         ],
-        extractedText: fileContent?.substring(0, 5000),
+        extractedText: fileContent?.substring(0, 20_000),
         sortMethod: hasText ? 'ai' : 'rules',
       };
 
@@ -290,7 +300,7 @@ ${untrustedBlock}`;
           'KI-Vorschlag / unverbindlich — bitte prüfen. Keine Auto-Abgabe.',
         ],
         sortMethod: 'rules',
-        extractedText: fileContent?.substring(0, 5000),
+        extractedText: fileContent?.substring(0, 20_000),
       };
       return this.withExtraction(base, fileName, fileContent);
     }

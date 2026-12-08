@@ -4,10 +4,14 @@ import { PDFParse } from 'pdf-parse';
 
 let workerConfigured = false;
 
-/** Tax Belege rarely need more than the first N pages for category/amount/ELSTER hints. */
-const DEFAULT_MAX_PAGES = Number(process.env.PDF_EXTRACT_MAX_PAGES || 40);
-/** Hard cap on in-memory extract string (DB still stores ≤10k). */
-const DEFAULT_MAX_CHARS = Number(process.env.PDF_EXTRACT_MAX_CHARS || 100_000);
+/**
+ * Default: all pages up to this hard safety cap (Starter RAM).
+ * Override with PDF_EXTRACT_MAX_PAGES. Set 0 to mean "use hard cap only".
+ */
+const DEFAULT_MAX_PAGES = Number(process.env.PDF_EXTRACT_MAX_PAGES || 200);
+/** Hard cap on concatenated extract string. */
+const DEFAULT_MAX_CHARS = Number(process.env.PDF_EXTRACT_MAX_CHARS || 250_000);
+const HARD_PAGE_CAP = 200;
 
 function ensurePdfWorker() {
   if (workerConfigured) return;
@@ -22,48 +26,105 @@ function ensurePdfWorker() {
 }
 
 export type ExtractPdfTextOptions = {
-  /** Max pages to parse (1-based first N). Quality-preserving for typical tax PDFs. */
+  /** Max pages to parse (1..N). Omit / high value = all pages up to hard cap. */
   maxPages?: number;
-  /** Truncate extracted string to this many characters. */
+  /** Truncate concatenated string to this many characters. */
   maxChars?: number;
 };
 
+export type PdfPageText = {
+  page: number;
+  text: string;
+};
+
+export type PdfTextExtraction = {
+  text: string;
+  pages: PdfPageText[];
+  pageCount: number;
+  pagesProcessed: number;
+  truncatedByPages: boolean;
+  truncatedByChars: boolean;
+};
+
+function resolveMaxPages(options: ExtractPdfTextOptions): number {
+  const raw =
+    Number.isFinite(options.maxPages) && (options.maxPages as number) > 0
+      ? (options.maxPages as number)
+      : Number.isFinite(DEFAULT_MAX_PAGES) && DEFAULT_MAX_PAGES > 0
+        ? DEFAULT_MAX_PAGES
+        : HARD_PAGE_CAP;
+  return Math.min(Math.max(1, raw), HARD_PAGE_CAP);
+}
+
+function resolveMaxChars(options: ExtractPdfTextOptions): number {
+  return Number.isFinite(options.maxChars) && (options.maxChars as number) > 0
+    ? (options.maxChars as number)
+    : Number.isFinite(DEFAULT_MAX_CHARS) && DEFAULT_MAX_CHARS > 0
+      ? DEFAULT_MAX_CHARS
+      : 250_000;
+}
+
 /**
- * Extract plain text from a PDF buffer.
- * Page-limited by default to avoid multi-hundred-page heap spikes on Starter RAM
- * without cutting classification quality for normal Belege / Bescheide.
+ * Extract plain text from **all** PDF pages (up to safety cap), page-wise.
+ * Prefer this for Bescheid / multi-page field extraction.
+ */
+export async function extractPdfTextDetailed(
+  buffer: Buffer,
+  options: ExtractPdfTextOptions = {}
+): Promise<PdfTextExtraction> {
+  ensurePdfWorker();
+
+  const maxPages = resolveMaxPages(options);
+  const maxChars = resolveMaxChars(options);
+  const parser = new PDFParse({ data: buffer });
+
+  try {
+    // Omit `first` when we want every page: pdf-parse parses all when first/last/partial unset.
+    // We still pass first=maxPages as a RAM safety net for huge PDFs.
+    const result = await parser.getText({
+      first: maxPages,
+      pageJoiner: '\n--- Seite page_number / total_number ---\n',
+    });
+
+    const pages: PdfPageText[] = (result.pages || []).map((p) => ({
+      page: p.num,
+      text: (p.text || '').trim(),
+    }));
+
+    const pageCount = typeof result.total === 'number' && result.total > 0
+      ? result.total
+      : pages.length;
+
+    let text = pages.map((p) => p.text).filter(Boolean).join('\n\n');
+    if (!text.trim()) {
+      text = (result.text || '').trim();
+    }
+
+    const truncatedByChars = text.length > maxChars;
+    if (truncatedByChars) {
+      text = text.slice(0, maxChars);
+    }
+
+    return {
+      text,
+      pages,
+      pageCount,
+      pagesProcessed: pages.length,
+      truncatedByPages: pageCount > pages.length,
+      truncatedByChars,
+    };
+  } finally {
+    await parser.destroy();
+  }
+}
+
+/**
+ * Extract plain text from a PDF buffer (all pages up to safety cap).
  */
 export async function extractPdfText(
   buffer: Buffer,
   options: ExtractPdfTextOptions = {}
 ): Promise<string> {
-  ensurePdfWorker();
-
-  const maxPages =
-    Number.isFinite(options.maxPages) && (options.maxPages as number) > 0
-      ? Math.min(options.maxPages as number, 200)
-      : Number.isFinite(DEFAULT_MAX_PAGES) && DEFAULT_MAX_PAGES > 0
-        ? Math.min(DEFAULT_MAX_PAGES, 200)
-        : 40;
-
-  const maxChars =
-    Number.isFinite(options.maxChars) && (options.maxChars as number) > 0
-      ? (options.maxChars as number)
-      : Number.isFinite(DEFAULT_MAX_CHARS) && DEFAULT_MAX_CHARS > 0
-        ? DEFAULT_MAX_CHARS
-        : 100_000;
-
-  const parser = new PDFParse({ data: buffer });
-
-  try {
-    const result = await parser.getText({
-      first: maxPages,
-      // Avoid per-page banners bloating the string we keep briefly in RAM.
-      pageJoiner: '\n',
-    });
-    const text = result.text.trim();
-    return text.length > maxChars ? text.slice(0, maxChars) : text;
-  } finally {
-    await parser.destroy();
-  }
+  const detailed = await extractPdfTextDetailed(buffer, options);
+  return detailed.text;
 }

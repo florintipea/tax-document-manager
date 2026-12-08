@@ -4,13 +4,24 @@
  */
 
 import { inflateRawSync } from 'zlib';
-import { extractPdfText } from '@/lib/utils/pdf';
+import {
+  extractPdfTextDetailed,
+  type PdfPageText,
+} from '@/lib/utils/pdf';
 
 export type ExtractMethod = 'pdf' | 'ocr' | 'pdf_scan_ocr' | 'docx' | 'none';
 
 export interface ExtractDocumentTextResult {
   text: string;
   method: ExtractMethod;
+  /** Total pages in PDF (when known) */
+  pageCount?: number;
+  /** Pages actually processed (text and/or OCR) */
+  pagesProcessed?: number;
+  /** Per-page text for merge / AI chunking */
+  pages?: PdfPageText[];
+  truncatedByPages?: boolean;
+  truncatedByChars?: boolean;
   /** Machine-readable note for UI / suggestions */
   note?:
     | 'ok'
@@ -261,16 +272,27 @@ async function tryPdfScanOcr(
     return { text: '', method: 'pdf', note: 'pdf_no_text_or_scan' };
   }
   try {
-    const parts: string[] = [];
+    const pages: PdfPageText[] = [];
+    let pageNum = 1;
     for (const jpeg of jpegs) {
       const pageText = await extractImageOcr(jpeg);
-      if (pageText.trim()) parts.push(pageText.trim());
+      if (pageText.trim()) {
+        pages.push({ page: pageNum, text: pageText.trim() });
+      }
+      pageNum += 1;
     }
-    const text = parts.join('\n\n').trim();
+    const text = pages.map((p) => p.text).join('\n\n').trim();
     if (!text) {
       return { text: '', method: 'pdf_scan_ocr', note: 'pdf_scan_ocr_failed' };
     }
-    return { text, method: 'pdf_scan_ocr', note: 'ok' };
+    return {
+      text,
+      method: 'pdf_scan_ocr',
+      note: 'ok',
+      pages,
+      pageCount: jpegs.length,
+      pagesProcessed: pages.length,
+    };
   } catch (error) {
     console.warn('[extract-document-text] PDF-scan OCR failed (degraded):', error);
     return { text: '', method: 'pdf', note: 'pdf_scan_ocr_failed' };
@@ -285,12 +307,21 @@ export async function extractDocumentText(
 
   if (mime === 'application/pdf') {
     try {
-      const text = await extractPdfText(buffer);
-      if (!text.trim()) {
-        // Scanned PDF: optional embedded-JPEG OCR, else clear UX degrade
+      const detailed = await extractPdfTextDetailed(buffer);
+      if (!detailed.text.trim()) {
+        // Scanned PDF: OCR every embedded page image (not just the largest)
         return tryPdfScanOcr(buffer);
       }
-      return { text, method: 'pdf', note: 'ok' };
+      return {
+        text: detailed.text,
+        method: 'pdf',
+        note: 'ok',
+        pages: detailed.pages,
+        pageCount: detailed.pageCount,
+        pagesProcessed: detailed.pagesProcessed,
+        truncatedByPages: detailed.truncatedByPages,
+        truncatedByChars: detailed.truncatedByChars,
+      };
     } catch {
       return tryPdfScanOcr(buffer);
     }

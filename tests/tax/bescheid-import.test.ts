@@ -29,6 +29,45 @@ Vorauszahlungen 1200,00 EUR
     expect(baseline.year).toBe(2024);
     expect(baseline.priorTotals.festgesetzteSteuer).toBe(5200);
   });
+
+  it('merges Stammdaten from page 1 with Festsetzung totals from later pages', () => {
+    const pages = [
+      {
+        page: 1,
+        text: `Einkommensteuerbescheid Veranlagungszeitraum 2024
+Name, Vorname: Mustermann, Max
+Identifikationsnummer: 12 345 678 901
+Steuerklasse: III`,
+      },
+      {
+        page: 2,
+        text: `Bruttoarbeitslohn 55.000,00 EUR
+Lohnsteuer 7.200,00 EUR`,
+      },
+      {
+        page: 3,
+        text: `festgesetzte Einkommensteuer 8.100,00 EUR
+Vorauszahlungen 2.400,00 EUR
+Kirchensteuer 720,00 EUR`,
+      },
+    ];
+    const full = pages.map((p) => p.text).join('\n\n');
+    const preview = buildBescheidImportPreview('Bescheid_2024_multi.pdf', full, {
+      documentId: 'doc-mp',
+      pages,
+      pageCount: 3,
+      pagesProcessed: 3,
+    });
+    expect(preview.detected).toBe(true);
+    expect(preview.pagesProcessed).toBe(3);
+    expect(preview.fields.some((f) => f.key === 'idNr')).toBe(true);
+    expect(preview.fields.some((f) => f.key === 'steuerklasse')).toBe(true);
+    expect(preview.fields.some((f) => f.key === 'festgesetzteEinkommensteuer')).toBe(
+      true
+    );
+    expect(preview.fields.some((f) => f.key === 'vorauszahlungen')).toBe(true);
+    expect(preview.noticeDe).toMatch(/Seiten verarbeitet: 3/);
+  });
 });
 
 describe('multi-page scan jpeg extraction', () => {

@@ -249,13 +249,33 @@ export async function POST(request: NextRequest) {
       const writeResult = await writeDocumentFile(filePath, buffer);
 
       let extractedText = "";
+      let extractedPages: Array<{ page: number; text: string }> = [];
+      let extractedPageCount: number | null = null;
+      let extractedPagesProcessed: number | null = null;
       let analysis: DocumentAnalysis;
       let extractionNote: string | null = null;
 
       try {
         const extracted = await extractDocumentText(buffer, storedMimeType);
         extractedText = extracted.text;
+        extractedPages = extracted.pages || [];
+        extractedPageCount = extracted.pageCount ?? null;
+        extractedPagesProcessed = extracted.pagesProcessed ?? null;
         extractionNote = extractionNoteSuggestion(extracted.note, language);
+        if (
+          extracted.pagesProcessed != null &&
+          extracted.pagesProcessed > 0 &&
+          language === "de"
+        ) {
+          const pageHint = `PDF: ${extracted.pagesProcessed} Seite(n) verarbeitet${
+            extracted.pageCount != null
+              ? ` (Dokument: ${extracted.pageCount})`
+              : ""
+          }.`;
+          extractionNote = extractionNote
+            ? `${pageHint} ${extractionNote}`
+            : pageHint;
+        }
 
         // File is on disk — drop buffer before AI work.
         buffer = null;
@@ -312,7 +332,8 @@ export async function POST(request: NextRequest) {
       // Keep full extract briefly for Bescheid preview (multi-page); store more for Bescheide.
       const fullExtractedText = extractedText;
       const looksBescheid = looksLikePriorElster(file.name, fullExtractedText);
-      const storeCap = looksBescheid ? 50_000 : 10_000;
+      // Keep enough text for multi-page Bescheide (all pages concatenated).
+      const storeCap = looksBescheid ? 250_000 : 100_000;
       const textForStore = fullExtractedText.substring(0, storeCap) || null;
       const contentHash = computeContentHash(textForStore || "");
       extractedText = textForStore || "";
@@ -474,6 +495,9 @@ export async function POST(request: NextRequest) {
             {
               documentId: document.id,
               extractionNoteDe: extractionNote,
+              pages: extractedPages,
+              pageCount: extractedPageCount,
+              pagesProcessed: extractedPagesProcessed,
             }
           );
           if (preview.detected) {
@@ -610,6 +634,8 @@ export async function POST(request: NextRequest) {
       fields: p.fields,
       lines: p.lines,
       extractionNoteDe: p.extractionNoteDe,
+      pageCount: p.pageCount,
+      pagesProcessed: p.pagesProcessed,
       fieldsUpdated: p.profileExtract.fieldsUpdated,
     }));
 

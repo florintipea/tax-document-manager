@@ -17,6 +17,8 @@ type ClientPreview = Omit<
   'baseline' | 'profileExtract'
 > & {
   fieldsUpdated?: string[];
+  pageCount?: number | null;
+  pagesProcessed?: number | null;
 };
 
 type Props = {
@@ -74,6 +76,23 @@ export function BescheidImportPrompt({ preview, onApplied, onDismiss }: Props) {
             <strong>{preview.sourceYear}</strong> → Orientierung für{' '}
             <strong>{preview.targetYear}</strong> (Steuerprofil + virtuelle Baseline +
             Cockpit).
+            {preview.pagesProcessed != null && preview.pagesProcessed > 0 && (
+              <>
+                {' '}
+                · Seiten: <strong>{preview.pagesProcessed}</strong>
+                {preview.pageCount != null &&
+                preview.pageCount !== preview.pagesProcessed
+                  ? ` / ${preview.pageCount}`
+                  : ''}
+                {preview.confidence != null && (
+                  <>
+                    {' '}
+                    · Konfidenz:{' '}
+                    <strong>{Math.round(preview.confidence * 100)}%</strong>
+                  </>
+                )}
+              </>
+            )}
           </p>
           <div className="mt-2 flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50/90 p-2 text-xs text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
