@@ -8,6 +8,8 @@
  * Degrades to the original buffer if sharp fails.
  */
 
+import sharp from 'sharp';
+
 export type OcrPreprocessMeta = {
   width?: number;
   height?: number;
@@ -25,7 +27,6 @@ const HIGH_CONTRAST_SPAN = Number(process.env.OCR_HIGH_CONTRAST_SPAN || 140);
 const HIGH_CONTRAST_STD = Number(process.env.OCR_HIGH_CONTRAST_STD || 45);
 
 async function measureGrayStats(
-  sharp: typeof import('sharp').default,
   input: Buffer
 ): Promise<{ contrast: number; std: number; mean: number }> {
   const { data } = await sharp(input)
@@ -65,10 +66,7 @@ export async function preprocessImageForOcr(
   input: Buffer
 ): Promise<{ buffer: Buffer; meta: OcrPreprocessMeta }> {
   try {
-    const sharpMod = await import('sharp');
-    const sharp = sharpMod.default;
-
-    const stats = await measureGrayStats(sharp, input);
+    const stats = await measureGrayStats(input);
     const highContrast =
       stats.contrast >= HIGH_CONTRAST_SPAN && stats.std >= HIGH_CONTRAST_STD;
 
