@@ -286,13 +286,12 @@ export function categoryLabelForBreakdown(input: {
     return mapping.taxLineCategory;
   }
 
+  // mapping.taxLineCategory is narrowed to sonstige_einnahmen | null above
   if (kind === 'income') {
-    return mapping.taxLineCategory === 'kapital' ? 'kapital' : 'gehalt';
+    return 'gehalt';
   }
   if (kind === 'expense') {
-    return mapping.taxLineCategory && mapping.taxLineCategory !== 'sonstige_einnahmen'
-      ? mapping.taxLineCategory
-      : mapping.storageCategory || 'werbungskosten';
+    return mapping.storageCategory || 'werbungskosten';
   }
   if (kind === 'tax_payment') return 'steuerzahlung';
 
