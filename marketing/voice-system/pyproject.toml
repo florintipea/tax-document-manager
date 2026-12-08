@@ -1,0 +1,23 @@
+[project]
+name = "taxdoc-voice-system"
+version = "0.1.0"
+description = "Free local TaxDoc voice creation (Kokoro/Piper TTS → WAV/MP3 → reel mux)"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "pykokoro[cpu]>=0.8.0",
+  "soundfile>=0.12.1",
+  "numpy>=1.26.0",
+  "imageio-ffmpeg>=0.5.1",
+  "click>=8.1.0",
+]
+
+[project.scripts]
+taxdoc-synthesize = "taxdoc_voice.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
