@@ -1,18 +1,26 @@
+import { readFile } from 'fs/promises';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireSessionUserId } from '@/lib/auth/session';
 import { db } from '@/lib/db/client';
-import { revealPiiField } from '@/lib/security/field-crypto';
+import { protectPiiField, revealPiiField } from '@/lib/security/field-crypto';
 import { buildBescheidImportPreview } from '@/lib/tax/bescheid-import';
 import {
   applyCalculatorFromBelege,
   applyPriorElsterProfileRefresh,
 } from '@/lib/tax/autofill-apply';
+import {
+  extractDocumentText,
+  extractionNoteSuggestion,
+} from '@/lib/utils/extract-document-text';
+import { resolveDocumentFilePath } from '@/lib/utils/documents';
 
 const bodySchema = z.object({
   action: z.enum(['preview', 'apply']),
   documentId: z.string().min(1),
 });
+
+const NEAR_EMPTY = 80;
 
 async function loadDocumentText(userId: string, documentId: string) {
   const doc = await db.document.findFirst({
@@ -23,15 +31,49 @@ async function loadDocumentText(userId: string, documentId: string) {
       originalName: true,
       extractedText: true,
       year: true,
+      mimeType: true,
+      fileUrl: true,
+      userId: true,
     },
   });
   if (!doc) return null;
-  const content = revealPiiField(doc.extractedText) || '';
+  let content = revealPiiField(doc.extractedText) || '';
+  let extractionNoteDe: string | null = null;
+
+  // Re-OCR from disk when stored text is empty (scan uploaded while OCR was off).
+  if (content.trim().length < NEAR_EMPTY) {
+    const filePath = resolveDocumentFilePath(doc.userId, doc.fileUrl);
+    if (filePath) {
+      try {
+        const buffer = await readFile(filePath);
+        const extracted = await extractDocumentText(buffer, doc.mimeType);
+        if (extracted.text.trim().length > content.trim().length) {
+          content = extracted.text;
+          try {
+            await db.document.update({
+              where: { id: doc.id },
+              data: {
+                extractedText: protectPiiField(content.slice(0, 250_000)),
+                extractionStatus: content.trim() ? 'ok' : 'no_text',
+              },
+            });
+          } catch {
+            /* best-effort persist */
+          }
+        }
+        extractionNoteDe = extractionNoteSuggestion(extracted.note, 'de');
+      } catch (err) {
+        console.warn('Bescheid import: re-extract failed', err);
+      }
+    }
+  }
+
   return {
     documentId: doc.id,
     fileName: doc.originalName || doc.name,
     content,
     year: doc.year,
+    extractionNoteDe,
   };
 }
 
@@ -61,7 +103,10 @@ export async function POST(request: NextRequest) {
     const preview = buildBescheidImportPreview(
       loaded.fileName,
       loaded.content,
-      { documentId: loaded.documentId }
+      {
+        documentId: loaded.documentId,
+        extractionNoteDe: loaded.extractionNoteDe || undefined,
+      }
     );
 
     if (parsed.data.action === 'preview') {
@@ -71,6 +116,8 @@ export async function POST(request: NextRequest) {
         preview: {
           ...clientPreview,
           fieldsUpdated: preview.profileExtract.fieldsUpdated,
+          extractionNoteDe:
+            loaded.extractionNoteDe || clientPreview.extractionNoteDe || null,
         },
       });
     }
@@ -78,10 +125,14 @@ export async function POST(request: NextRequest) {
     if (!preview.detected) {
       return NextResponse.json(
         {
-          error: 'Kein Vorjahr-Bescheid erkannt',
+          error:
+            loaded.extractionNoteDe ||
+            preview.noticeDe ||
+            'Kein Vorjahr-Bescheid erkannt',
           preview: {
             detected: false,
-            noticeDe: preview.noticeDe,
+            noticeDe: loaded.extractionNoteDe || preview.noticeDe,
+            extractionNoteDe: loaded.extractionNoteDe,
           },
         },
         { status: 422 }

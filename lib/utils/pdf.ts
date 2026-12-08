@@ -128,3 +128,49 @@ export async function extractPdfText(
   const detailed = await extractPdfTextDetailed(buffer, options);
   return detailed.text;
 }
+
+export type PdfPageRaster = {
+  page: number;
+  /** PNG/JPEG buffer suitable for tesseract.js */
+  image: Buffer;
+};
+
+/**
+ * Rasterize PDF pages for OCR when there is no text layer and no embedded JPEGs.
+ * Low scale + page cap — intended for Bescheid scans on constrained hosts.
+ */
+export async function rasterizePdfPagesForOcr(
+  buffer: Buffer,
+  options: { maxPages?: number; scale?: number } = {}
+): Promise<{ pages: PdfPageRaster[]; pageCount: number }> {
+  ensurePdfWorker();
+  const maxPages = Math.min(
+    Math.max(1, options.maxPages ?? 8),
+    HARD_PAGE_CAP
+  );
+  const scale = options.scale ?? 1.15;
+  const parser = new PDFParse({ data: buffer });
+  try {
+    const shot = await parser.getScreenshot({
+      first: maxPages,
+      scale,
+      imageBuffer: true,
+      imageDataUrl: false,
+    });
+    const pages: PdfPageRaster[] = [];
+    for (const p of shot.pages || []) {
+      const raw = p.data;
+      if (!raw || (raw as Uint8Array).length < 1000) continue;
+      pages.push({
+        page: p.pageNumber,
+        image: Buffer.from(raw),
+      });
+    }
+    return {
+      pages,
+      pageCount: typeof shot.total === 'number' ? shot.total : pages.length,
+    };
+  } finally {
+    await parser.destroy();
+  }
+}

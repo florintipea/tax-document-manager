@@ -12,7 +12,7 @@ import { DragDrop } from '@/components/ui/drag-drop';
 import { uploadLimits } from '@/lib/utils/upload-limits';
 import type { BatchAutofillResult } from '@/lib/tax/batch-autofill';
 import { BescheidImportPrompt } from '@/components/documents/bescheid-import-prompt';
-import { FileText, Loader2, RefreshCw } from 'lucide-react';
+import { AlertTriangle, FileText, Loader2, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 type BescheidClientPreview = {
@@ -33,6 +33,8 @@ type BescheidClientPreview = {
   }>;
   lines: Array<{ key: string; labelDe: string; amount: number | null }>;
   extractionNoteDe?: string | null;
+  pageCount?: number | null;
+  pagesProcessed?: number | null;
   fieldsUpdated?: string[];
 };
 
@@ -46,6 +48,10 @@ type Props = {
   compact?: boolean;
 };
 
+/** Replaces the old opaque toast: "Kein zuverlässiger Bescheid-Text erkannt (Scan ohne Textschicht?)…" */
+const SCAN_FALLBACK_DE =
+  'PDF/Foto ohne lesbaren Text. TaxDoc versucht OCR automatisch (alle Seiten). Falls weiterhin leer: Render OCR_ENABLED=true + PDF_SCAN_OCR_ENABLED=true prüfen, Text-PDF nutzen, oder scharfes JPG/PNG vom Handy hochladen — dann erneut versuchen.';
+
 export function PriorElsterUploadPanel({
   year,
   belegeYear,
@@ -57,6 +63,7 @@ export function PriorElsterUploadPanel({
   const [phase, setPhase] = useState<'idle' | 'upload' | 'extract' | 'done'>('idle');
   const [bescheidPreview, setBescheidPreview] =
     useState<BescheidClientPreview | null>(null);
+  const [readErrorDe, setReadErrorDe] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<BatchAutofillResult | null>(null);
 
   const runBatch = useCallback(
@@ -82,6 +89,7 @@ export function PriorElsterUploadPanel({
       if (!files.length || busy) return;
       setBusy(true);
       setBescheidPreview(null);
+      setReadErrorDe(null);
       setLastResult(null);
       setPhase('upload');
 
@@ -106,11 +114,16 @@ export function PriorElsterUploadPanel({
         }
 
         setPhase('extract');
+        const uploadNote =
+          (typeof upData.extractionNoteDe === 'string' && upData.extractionNoteDe) ||
+          (typeof upData.bescheidImportPreview?.extractionNoteDe === 'string' &&
+            upData.bescheidImportPreview.extractionNoteDe) ||
+          null;
+
         if (upData.bescheidImportPreview?.detected) {
           setBescheidPreview(upData.bescheidImportPreview);
           toast.success('Bescheid erkannt — bitte Vorschau prüfen und übernehmen');
         } else if (ids[0]) {
-          // Fallback: server-side preview from stored text
           const prevRes = await fetch('/api/tax/bescheid-import', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -121,14 +134,22 @@ export function PriorElsterUploadPanel({
             setBescheidPreview(prevData.preview);
             toast.success('Bescheid erkannt — bitte Vorschau prüfen und übernehmen');
           } else {
-            toast.error(
-              'Kein zuverlässiger Bescheid-Text erkannt (Scan ohne Textschicht?). Handy-Foto oder OCR-Flag prüfen.'
-            );
+            const msg =
+              uploadNote ||
+              (typeof prevData.preview?.noticeDe === 'string' &&
+                prevData.preview.noticeDe) ||
+              (typeof prevData.error === 'string' && prevData.error) ||
+              SCAN_FALLBACK_DE;
+            setReadErrorDe(msg);
+            toast.error(msg);
           }
         }
         setPhase('done');
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : 'Upload fehlgeschlagen');
+        const msg =
+          err instanceof Error ? err.message : 'Upload fehlgeschlagen';
+        setReadErrorDe(msg);
+        toast.error(msg);
         setPhase('idle');
       } finally {
         setBusy(false);
@@ -181,7 +202,8 @@ export function PriorElsterUploadPanel({
             kein ELSTER-Auto-Submit.
           </p>
           <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-            Kontextjahr Upload-Tag: {year}. Orientierung zielt auf Folgejahr des Bescheids.
+            Formate: PDF (Text/Scan), JPG/PNG/WEBP, DOCX — altes .DOC bitte als DOCX/PDF.
+            Scan-PDFs: OCR_ENABLED + PDF_SCAN_OCR_ENABLED auf Render. Kontextjahr: {year}.
           </p>
         </div>
       </div>
@@ -189,7 +211,7 @@ export function PriorElsterUploadPanel({
       {!compact && (
         <DragDrop
           onFilesSelected={handleFiles}
-          accept=".pdf,.jpg,.jpeg,.png,.webp"
+          accept=".pdf,.jpg,.jpeg,.png,.webp,.docx,.doc"
           maxSize={uploadLimits.maxFileSizeMB}
           inputId="prior-elster-upload"
           disabled={busy}
@@ -203,7 +225,7 @@ export function PriorElsterUploadPanel({
               id="prior-elster-upload-compact"
               type="file"
               className="hidden"
-              accept=".pdf,.jpg,.jpeg,.png,.webp"
+              accept=".pdf,.jpg,.jpeg,.png,.webp,.docx,.doc"
               disabled={busy}
               onChange={(e) => {
                 const list = e.target.files;
@@ -258,8 +280,20 @@ export function PriorElsterUploadPanel({
       {busy && phase !== 'done' && (
         <p className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
           <Loader2 className="h-4 w-4 animate-spin" />
-          {phase === 'upload' ? 'Upload …' : 'Bescheid analysieren …'}
+          {phase === 'upload'
+            ? 'Upload …'
+            : 'Bescheid lesen (Text/OCR aller Seiten) …'}
         </p>
+      )}
+
+      {readErrorDe && (
+        <div className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-100">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <div>
+            <p className="font-medium">Daten konnten nicht aus dem Dokument gelesen werden</p>
+            <p className="mt-1 text-xs opacity-95">{readErrorDe}</p>
+          </div>
+        </div>
       )}
 
       {bescheidPreview && (
@@ -267,6 +301,7 @@ export function PriorElsterUploadPanel({
           preview={bescheidPreview}
           onDismiss={() => setBescheidPreview(null)}
           onApplied={() => {
+            setReadErrorDe(null);
             onProfileUpdated?.();
           }}
         />

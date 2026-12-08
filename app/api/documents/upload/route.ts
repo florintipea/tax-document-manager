@@ -124,6 +124,7 @@ export async function POST(request: NextRequest) {
     const impactPreviews: ReturnType<typeof buildBelegImpactPreview>[] = [];
     const bescheidImportPreviews: ReturnType<typeof buildBescheidImportPreview>[] =
       [];
+    let lastExtractionNoteDe: string | null = null;
     const skippedFiles: string[] = [];
     const contentDuplicates: Array<{
       fileName: string;
@@ -275,6 +276,9 @@ export async function POST(request: NextRequest) {
           extractionNote = extractionNote
             ? `${pageHint} ${extractionNote}`
             : pageHint;
+        }
+        if (extractionNote) {
+          lastExtractionNoteDe = extractionNote;
         }
 
         // File is on disk — drop buffer before AI work.
@@ -646,6 +650,7 @@ export async function POST(request: NextRequest) {
       skippedFiles,
       contentDuplicates,
       hasContentDuplicates: contentDuplicates.length > 0,
+      extractionNoteDe: lastExtractionNoteDe,
       bescheidImportPreviews: bescheidPreviewsForClient,
       ...(bescheidPreviewsForClient[0]
         ? {

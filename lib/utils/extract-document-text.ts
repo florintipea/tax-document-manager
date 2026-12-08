@@ -6,10 +6,38 @@
 import { inflateRawSync } from 'zlib';
 import {
   extractPdfTextDetailed,
+  rasterizePdfPagesForOcr,
   type PdfPageText,
 } from '@/lib/utils/pdf';
 
-export type ExtractMethod = 'pdf' | 'ocr' | 'pdf_scan_ocr' | 'docx' | 'none';
+/** Meaningful text threshold — whitespace-only / tiny extracts count as scan. */
+export const MIN_PDF_TEXT_CHARS = 40;
+
+export function isNearEmptyPdfText(text: string | null | undefined): boolean {
+  const compact = (text || '').replace(/\s+/g, '').replace(/[^\p{L}\p{N}]/gu, '');
+  return compact.length < MIN_PDF_TEXT_CHARS;
+}
+
+export type ExtractMethod =
+  | 'pdf'
+  | 'ocr'
+  | 'pdf_scan_ocr'
+  | 'docx'
+  | 'doc_unsupported'
+  | 'none';
+
+export type ExtractionNote =
+  | 'ok'
+  | 'pdf_no_text_or_scan'
+  | 'pdf_scan_ocr_disabled'
+  | 'pdf_scan_ocr_failed'
+  | 'pdf_scan_ocr_skipped'
+  | 'ocr_disabled'
+  | 'ocr_failed'
+  | 'ocr_skipped_large'
+  | 'docx_failed'
+  | 'doc_legacy_unsupported'
+  | 'unsupported_type';
 
 export interface ExtractDocumentTextResult {
   text: string;
@@ -23,18 +51,12 @@ export interface ExtractDocumentTextResult {
   truncatedByPages?: boolean;
   truncatedByChars?: boolean;
   /** Machine-readable note for UI / suggestions */
-  note?:
-    | 'ok'
-    | 'pdf_no_text_or_scan'
-    | 'pdf_scan_ocr_disabled'
-    | 'pdf_scan_ocr_failed'
-    | 'pdf_scan_ocr_skipped'
-    | 'ocr_disabled'
-    | 'ocr_failed'
-    | 'ocr_skipped_large'
-    | 'docx_failed'
-    | 'unsupported_type';
+  note?: ExtractionNote;
 }
+
+/** Formats TaxDoc tries to read (Hilfsmittel — not every exotic scan). */
+export const SUPPORTED_UPLOAD_FORMATS_DE =
+  'PDF (Text + Scan/OCR aller Seiten), JPG/JPEG, PNG, WEBP, DOCX. Altes .DOC: bitte als DOCX/PDF speichern.';
 
 const IMAGE_MIME = new Set([
   'image/jpeg',
@@ -43,23 +65,26 @@ const IMAGE_MIME = new Set([
   'image/jpg',
 ]);
 
-/** Opt-in OCR (tesseract.js). Default off in production to protect Starter RAM. */
+/**
+ * OCR (tesseract.js WASM — no system tesseract package).
+ * Default ON so scanned Bescheide / Handy-Fotos work on beta.
+ * Set OCR_ENABLED=false to disable (RAM).
+ */
 export function isOcrEnabled(): boolean {
   const flag = process.env.OCR_ENABLED?.trim().toLowerCase();
-  if (flag === 'true' || flag === '1') return true;
   if (flag === 'false' || flag === '0') return false;
-  return process.env.NODE_ENV !== 'production';
+  if (flag === 'true' || flag === '1') return true;
+  return true;
 }
 
 /**
- * PDF-scan OCR (embedded JPEG best-effort). Default off on Render Starter.
- * Enable with PDF_SCAN_OCR_ENABLED=true (also requires OCR path / tesseract).
- * If unset, follows OCR_ENABLED.
+ * PDF-scan OCR (embedded JPEG + page raster fallback).
+ * Default ON (follows OCR_ENABLED). Set PDF_SCAN_OCR_ENABLED=false to disable.
  */
 export function isPdfScanOcrEnabled(): boolean {
   const flag = process.env.PDF_SCAN_OCR_ENABLED?.trim().toLowerCase();
-  if (flag === 'true' || flag === '1') return true;
   if (flag === 'false' || flag === '0') return false;
+  if (flag === 'true' || flag === '1') return true;
   return isOcrEnabled();
 }
 
@@ -267,30 +292,56 @@ async function tryPdfScanOcr(
   if (buffer.length > PDF_SCAN_OCR_MAX_PDF_BYTES) {
     return { text: '', method: 'pdf', note: 'pdf_scan_ocr_skipped' };
   }
-  const jpegs = extractEmbeddedJpegs(buffer);
-  if (!jpegs.length) {
-    return { text: '', method: 'pdf', note: 'pdf_no_text_or_scan' };
-  }
+
   try {
     const pages: PdfPageText[] = [];
-    let pageNum = 1;
-    for (const jpeg of jpegs) {
-      const pageText = await extractImageOcr(jpeg);
-      if (pageText.trim()) {
-        pages.push({ page: pageNum, text: pageText.trim() });
+    let pageCountHint = 0;
+
+    // 1) Embedded JPEGs (DCTDecode scans) — cheapest path
+    const jpegs = extractEmbeddedJpegs(buffer);
+    if (jpegs.length) {
+      pageCountHint = jpegs.length;
+      let pageNum = 1;
+      for (const jpeg of jpegs) {
+        const pageText = await extractImageOcr(jpeg);
+        if (pageText.trim()) {
+          pages.push({ page: pageNum, text: pageText.trim() });
+        }
+        pageNum += 1;
       }
-      pageNum += 1;
     }
+
+    // 2) No useful JPEG text → rasterize pages (FlateDecode / image-XObject scans)
+    if (pages.length === 0) {
+      const raster = await rasterizePdfPagesForOcr(buffer, {
+        maxPages: PDF_SCAN_OCR_MAX_PAGES,
+        scale: 1.15,
+      });
+      pageCountHint = Math.max(pageCountHint, raster.pageCount);
+      for (const p of raster.pages) {
+        const pageText = await extractImageOcr(p.image);
+        if (pageText.trim()) {
+          pages.push({ page: p.page, text: pageText.trim() });
+        }
+      }
+    }
+
     const text = pages.map((p) => p.text).join('\n\n').trim();
     if (!text) {
-      return { text: '', method: 'pdf_scan_ocr', note: 'pdf_scan_ocr_failed' };
+      return {
+        text: '',
+        method: 'pdf_scan_ocr',
+        note: jpegs.length ? 'pdf_scan_ocr_failed' : 'pdf_no_text_or_scan',
+        pageCount: pageCountHint || undefined,
+        pagesProcessed: 0,
+      };
     }
     return {
       text,
       method: 'pdf_scan_ocr',
       note: 'ok',
       pages,
-      pageCount: jpegs.length,
+      pageCount: pageCountHint || pages.length,
       pagesProcessed: pages.length,
     };
   } catch (error) {
@@ -308,8 +359,8 @@ export async function extractDocumentText(
   if (mime === 'application/pdf') {
     try {
       const detailed = await extractPdfTextDetailed(buffer);
-      if (!detailed.text.trim()) {
-        // Scanned PDF: OCR every embedded page image (not just the largest)
+      if (isNearEmptyPdfText(detailed.text)) {
+        // Scanned / empty text layer: OCR all pages (JPEG embed + raster fallback)
         return tryPdfScanOcr(buffer);
       }
       return {
@@ -356,9 +407,13 @@ export async function extractDocumentText(
     }
   }
 
-  // Legacy .doc binary — not supported for text extract
+  // Legacy .doc (OLE) — no reliable in-process text extract without LibreOffice
   if (mime === 'application/msword') {
-    return { text: '', method: 'none', note: 'unsupported_type' };
+    return {
+      text: '',
+      method: 'doc_unsupported',
+      note: 'doc_legacy_unsupported',
+    };
   }
 
   return { text: '', method: 'none', note: 'unsupported_type' };
@@ -372,47 +427,64 @@ export function extractionNoteSuggestion(
   if (language === 'de') {
     switch (note) {
       case 'pdf_no_text_or_scan':
-        return 'Kein Text aus PDF (Scan?). Tipp: Foto mit dem Handy (Kamera) hochladen — oder PDF_SCAN_OCR_ENABLED setzen. Klassifizierung nach Dateiname.';
+        return 'PDF ohne lesbaren Text (Scan). Automatische OCR fand nichts Verwertbares. Bitte scharfes Handy-Foto (JPG/PNG), Text-PDF oder manuell im Steuerprofil eintragen. Falls OCR absichtlich aus: OCR_ENABLED=true + PDF_SCAN_OCR_ENABLED=true auf Render.';
       case 'pdf_scan_ocr_disabled':
-        return 'PDF-Scan ohne Textschicht. OCR für Scans ist aus (PDF_SCAN_OCR_ENABLED / OCR_ENABLED). Handy-Foto empfohlen.';
+        return 'PDF-Scan ohne Textlayer — OCR ist auf dem Server ausgeschaltet. In Render: OCR_ENABLED=true und PDF_SCAN_OCR_ENABLED=true → Speichern → Redeploy → Bescheid erneut hochladen.';
       case 'pdf_scan_ocr_failed':
-        return 'PDF-Scan-OCR fehlgeschlagen (Server-Ressourcen). Bitte Handy-Foto oder manuell prüfen.';
+        return 'PDF-Scan-OCR fehlgeschlagen (Ressourcen/Defekt). Bitte Text-PDF, kleineres Scan-PDF oder Handy-Foto versuchen — oder manuell im Steuerprofil eintragen.';
       case 'pdf_scan_ocr_skipped':
-        return 'PDF zu groß für Scan-OCR auf diesem Server. Handy-Foto oder kleinere Datei nutzen.';
+        return 'PDF zu groß für Scan-OCR auf diesem Server. Kleinere Datei, Text-PDF oder Handy-Foto nutzen.';
       case 'ocr_disabled':
-        return 'Bild-OCR ist auf diesem Server deaktiviert (OCR_ENABLED). Klassifizierung nach Dateiname — Handy-Foto trotzdem speichern.';
+        return 'Bild-OCR ist deaktiviert (OCR_ENABLED=false). In Render OCR_ENABLED=true setzen oder Text-PDF/DOCX hochladen.';
       case 'ocr_failed':
-        return 'Bild-OCR fehlgeschlagen. Klassifizierung nach Dateiname.';
+        return 'Bild-OCR fehlgeschlagen. Bitte schärferes Foto (JPG/PNG) oder Text-PDF nutzen.';
       case 'ocr_skipped_large':
-        return 'Bild zu groß für OCR. Klassifizierung nach Dateiname.';
+        return 'Bild zu groß für OCR. Kleinere JPG/PNG nutzen.';
       case 'docx_failed':
-        return 'DOCX-Text konnte nicht gelesen werden.';
+        return 'DOCX-Text konnte nicht gelesen werden (Datei beschädigt oder kein gültiges Word-DOCX).';
+      case 'doc_legacy_unsupported':
+        return 'Altes .DOC (Word 97–2003) wird nicht textlich gelesen. Bitte als DOCX oder PDF speichern und erneut hochladen.';
       case 'unsupported_type':
-        return 'Text-Extraktion für diesen Dateityp nicht unterstützt.';
+        return `Dateityp nicht unterstützt. Unterstützt: ${SUPPORTED_UPLOAD_FORMATS_DE}`;
       default:
         return null;
     }
   }
   switch (note) {
     case 'pdf_no_text_or_scan':
-      return 'No text from PDF (scan?). Tip: upload a phone camera photo — or set PDF_SCAN_OCR_ENABLED. Filename used for sorting.';
+      return 'PDF has no text layer (scan). Enable OCR (OCR_ENABLED + PDF_SCAN_OCR_ENABLED) or upload a text PDF / phone photo.';
     case 'pdf_scan_ocr_disabled':
-      return 'Scanned PDF has no text layer. Scan OCR is off (PDF_SCAN_OCR_ENABLED / OCR_ENABLED). Phone photo recommended.';
+      return 'PDF has no text layer (scan). OCR is off — set OCR_ENABLED=true and PDF_SCAN_OCR_ENABLED=true on Render, redeploy, then re-upload.';
     case 'pdf_scan_ocr_failed':
-      return 'PDF-scan OCR failed (host resources). Use a phone photo or review manually.';
+      return 'PDF-scan OCR failed (host resources). Try a text PDF, smaller scan, or phone photo.';
     case 'pdf_scan_ocr_skipped':
-      return 'PDF too large for scan OCR on this host. Use a phone photo or smaller file.';
+      return 'PDF too large for scan OCR on this host. Use a smaller file or text PDF.';
     case 'ocr_disabled':
-      return 'Image OCR is disabled on this server (OCR_ENABLED). Classifying by filename.';
+      return 'Image OCR is disabled (OCR_ENABLED). Enable it on Render or upload a text PDF/DOCX.';
     case 'ocr_failed':
-      return 'Image OCR failed. Classifying by filename.';
+      return 'Image OCR failed. Try a clearer JPG/PNG or text PDF.';
     case 'ocr_skipped_large':
-      return 'Image too large for OCR. Classifying by filename.';
+      return 'Image too large for OCR.';
     case 'docx_failed':
-      return 'Could not read DOCX text.';
+      return 'Could not read DOCX text (corrupt or invalid Word DOCX).';
+    case 'doc_legacy_unsupported':
+      return 'Legacy .DOC is not text-extracted. Save as DOCX or PDF and re-upload.';
     case 'unsupported_type':
-      return 'Text extraction not supported for this file type.';
+      return 'Unsupported file type. Use PDF, JPG/PNG/WEBP, or DOCX.';
     default:
       return null;
   }
+}
+
+/** Always-visible German banner for Steuerprofil / upload failures. */
+export function userFacingExtractionErrorDe(
+  note: ExtractionNote | null | undefined,
+  fallback?: string | null
+): string {
+  const fromNote = note ? extractionNoteSuggestion(note, 'de') : null;
+  return (
+    fromNote ||
+    fallback ||
+    `Daten konnten nicht gelesen werden. ${SUPPORTED_UPLOAD_FORMATS_DE}`
+  );
 }

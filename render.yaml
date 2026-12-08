@@ -76,6 +76,14 @@ services:
       # Optional – use CF-Connecting-IP when behind Cloudflare (see dist/mobile/CLOUDFLARE-SETUP.txt)
       # - key: TRUST_CLOUDFLARE
       #   value: "true"
+      # Scan-PDF / Steuerbescheid OCR (tesseract.js, no system tesseract package needed).
+      # Required for image-only Bescheide without text layer. Uses RAM — keep page cap low on Starter.
+      - key: OCR_ENABLED
+        value: "true"
+      - key: PDF_SCAN_OCR_ENABLED
+        value: "true"
+      - key: PDF_SCAN_OCR_MAX_PAGES
+        value: "10"
 
   # Weekly admin digest — Monday 07:00 UTC ≈ 09:00 Europe/Berlin (CET) / 08:00 CEST
   - type: cron

@@ -41,7 +41,7 @@ export interface PriorElsterProfileExtract {
 
 export function looksLikePriorElster(fileName: string, content: string): boolean {
   const t = `${fileName} ${content}`.toLowerCase();
-  return /elster|einkommensteuererklärung|einkommensteuererklaerung|einkommensteuerbescheid|steuerbescheid|festsetzungsbescheid|feststellung|festsetzung|mein\s*elster|anlage\s*n|veranlagung|identifikationsnummer|idnr|steuerliche\s+identifikationsnummer|bescheid\s+für/.test(
+  return /elster|einkommensteuererklärung|einkommensteuererklaerung|einkommensteuerbescheid|steuerbescheid|lohnsteuerbescheid|festsetzungsbescheid|feststellung|festsetzung|mein\s*elster|anlage\s*n|veranlagung|identifikationsnummer|idnr|steuerliche\s+identifikationsnummer|bescheid\s+für|\best[_\s.-]?20\d{2}\b|einkommensteuer|finanzamt|\bbescheid\b/.test(
     t
   );
 }

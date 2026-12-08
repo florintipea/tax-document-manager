@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { buildBescheidImportPreview } from '@/lib/tax/bescheid-import';
 import { buildVirtualYearBaseline } from '@/lib/tax/virtual-bescheid';
-import { extractEmbeddedJpegs } from '@/lib/utils/extract-document-text';
+import {
+  extractEmbeddedJpegs,
+  extractionNoteSuggestion,
+  isNearEmptyPdfText,
+} from '@/lib/utils/extract-document-text';
 
 describe('bescheid import preview', () => {
   it('maps 2024 Bescheid → 2025 orientation with field preview', () => {
@@ -67,6 +71,24 @@ Kirchensteuer 720,00 EUR`,
     );
     expect(preview.fields.some((f) => f.key === 'vorauszahlungen')).toBe(true);
     expect(preview.noticeDe).toMatch(/Seiten verarbeitet: 3/);
+  });
+});
+
+describe('scan / empty PDF UX', () => {
+  it('treats near-empty text as scan and surfaces clear DE OCR message', () => {
+    expect(isNearEmptyPdfText('')).toBe(true);
+    expect(isNearEmptyPdfText('   \n\t  ')).toBe(true);
+    expect(isNearEmptyPdfText('abc')).toBe(true);
+    expect(
+      isNearEmptyPdfText(
+        'Einkommensteuerbescheid Veranlagungszeitraum 2024 festgesetzte Steuer'
+      )
+    ).toBe(false);
+    const msg = extractionNoteSuggestion('pdf_scan_ocr_disabled', 'de');
+    expect(msg).toMatch(/ohne Textlayer/i);
+    expect(msg).toMatch(/OCR_ENABLED/);
+    expect(msg).toMatch(/PDF_SCAN_OCR_ENABLED/);
+    expect(msg).not.toMatch(/OCR-Flag prüfen/);
   });
 });
 
