@@ -32,6 +32,13 @@ export async function GET(request: NextRequest) {
           deFilingMode: true,
           spouseIncome: true,
           numberOfChildren: true,
+          religion: true,
+          partnerReligion: true,
+          hasEmploymentIncome: true,
+          hasSelfEmployment: true,
+          hasCapitalIncome: true,
+          hasRentalIncome: true,
+          isCrossBorder: true,
         },
       }),
       db.document.findMany({
@@ -76,6 +83,13 @@ export async function GET(request: NextRequest) {
       deFilingMode: user.deFilingMode,
       spouseIncome: user.spouseIncome,
       numberOfChildren: user.numberOfChildren,
+      religion: user.religion,
+      partnerReligion: user.partnerReligion,
+      hasEmploymentIncome: user.hasEmploymentIncome,
+      hasSelfEmployment: user.hasSelfEmployment,
+      hasCapitalIncome: user.hasCapitalIncome,
+      hasRentalIncome: user.hasRentalIncome,
+      isCrossBorder: user.isCrossBorder,
       baseline: baseline
         ? {
             year: baseline.year,

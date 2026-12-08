@@ -21,13 +21,20 @@
 3. Upsert `VirtualYearBaseline` (Zeilen, Pauschalen, Prior-Totals) — **nur Referenz**.
 4. Label: **Virtuelle Vorschau (unverbindlich)**.
 
-## C) Live-Cockpit (unverbindlich)
+## C) Live-Cockpit / Finance-Story (unverbindlich)
 
-Dashboard-Panel zeigt aus bestätigten/relevanten Belegen + Profil + Rechner-Entwurf:
+Dashboard-Panel (`LiveTaxCockpitPanel`) zeigt **eine** Orientierungskette aus Steuerprofil + bestätigten Belegen + Rechner-Entwurf:
 
-- geschätzte Steuerlast / Zahlungen / Abzüge (inkl. AGB/Gesundheit) / Pauschalen-Referenz
-- Soft-Confirm bei hoher Konfidenz + Undo
-- Rechtlicher Banner immer sichtbar
+1. **Gesamteinkommen** — aus `calculatorDraft` (Brutto/Einkünfte) + ggf. Ehegatte bei Zusammenveranlagung  
+2. **Geschätzte Steuerlast** — `calculateCountryTax` mit Steuerklasse, Veranlagung, Kindern, Kirchensteuer-Flag, Beleg-Abzügen  
+3. **Bereits abgeführt** — Lohnsteuer-/Vorauszahlungs-Belege und/oder Draft (`taxWithheld` + Quartals-Vorauszahlungen)  
+4. **Differenz** — Erstattung- vs. Nachzahlung-Orientierung (`gezahlt − Steuerlast`)  
+5. **Beleg-bedingte Minderung** — Differenz Steuerlast (nur Pauschalen) vs. Steuerlast (Belege) + grobe §35a-Steuerermäßigung (20 %, Caps)  
+6. **Weiteres Potenzial** — `lib/tax/cockpit-potential-tips.ts` (WK unter Pauschbetrag, Spenden, §35a, AGB/zumutbare Belastung, Kinderbetreuung, V&V, Grenzgänger, …)
+
+- Soft-Confirm bei hoher Konfidenz + Undo  
+- Rechtlicher Banner immer sichtbar — **keine** Steuerberatung, **keine** Garantie auf Ersparnis  
+- API: `GET /api/dashboard/cockpit?year=` (Profilfelder inkl. Religion, Einkommenspfade)
 
 ### Apothekenbeleg-Flow (Beispiel für alle Abzugs-Buckets)
 
