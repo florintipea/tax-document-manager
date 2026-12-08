@@ -21,6 +21,10 @@ import {
   classifyDocumentAmount,
   type DocumentAmountKind,
 } from '@/lib/dashboard/document-amount-kind';
+import {
+  bescheidFieldsToReceiptParts,
+  type BescheidAmountField,
+} from '@/lib/tax/bescheid-amounts';
 
 export interface YearTotals {
   year: number;
@@ -140,8 +144,13 @@ export interface DocRow {
   taxRelevantStatus?: string | null;
   taxCategory: string | null;
   categoryName?: string | null;
-  taxLineKind?: 'income' | 'expense' | null;
+  fileName?: string | null;
+  taxLineKind?: 'income' | 'expense' | 'tax_payment' | null;
   taxLineCategory?: string | null;
+  /** Distinct Bescheid line amounts when extracted — prefer over single taxAmount */
+  bescheidAmounts?: BescheidAmountField[] | null;
+  /** Provisional calendar year without content evidence — exclude tiny junk rows */
+  yearNeedsReview?: boolean | null;
 }
 
 function docIsConfirmedRelevant(doc: DocRow): boolean {
@@ -328,7 +337,21 @@ function documentKind(doc: DocRow): DocumentAmountKind {
     categoryName: doc.categoryName,
     taxLineKind: doc.taxLineKind,
     taxLineCategory: doc.taxLineCategory,
+    fileName: doc.fileName,
   });
+}
+
+/** Skip provisional current-year noise (e.g. 2,47 € tagged 2026 without year evidence). */
+function shouldSkipProvisionalYearNoise(doc: DocRow): boolean {
+  if (!doc.yearNeedsReview) return false;
+  const amount =
+    doc.taxAmount != null && Number.isFinite(doc.taxAmount)
+      ? Math.abs(doc.taxAmount)
+      : 0;
+  const currentYear = new Date().getFullYear();
+  // Tiny amounts with invented year — almost always OCR/filename noise
+  if (amount > 0 && amount < 10 && doc.year >= currentYear) return true;
+  return false;
 }
 
 export function buildReceiptBreakdown(docs: DocRow[]): ReceiptBreakdown {
@@ -351,17 +374,61 @@ export function buildReceiptBreakdown(docs: DocRow[]): ReceiptBreakdown {
 
   for (const doc of docs) {
     if (!docIsConfirmedRelevant(doc)) continue;
-    if (doc.taxAmount == null || !Number.isFinite(doc.taxAmount)) continue;
-    const amount = Math.abs(doc.taxAmount);
-    if (amount <= 0) continue;
-    documentCountWithAmount += 1;
-    const kind = documentKind(doc);
+    if (shouldSkipProvisionalYearNoise(doc)) continue;
+
     const yearBucket = byYearMap.get(doc.year) || {
       income: 0,
       expenses: 0,
       taxPayments: 0,
       unclassified: 0,
     };
+
+    const bescheidParts =
+      doc.bescheidAmounts && doc.bescheidAmounts.length > 0
+        ? bescheidFieldsToReceiptParts(doc.bescheidAmounts)
+        : null;
+    const hasBescheidSplit =
+      bescheidParts != null &&
+      (bescheidParts.income > 0 ||
+        bescheidParts.expenses > 0 ||
+        bescheidParts.taxPayments > 0 ||
+        bescheidParts.unclassified > 0);
+
+    if (hasBescheidSplit && bescheidParts) {
+      documentCountWithAmount += 1;
+      income = round2(income + bescheidParts.income);
+      expenses = round2(expenses + bescheidParts.expenses);
+      taxPayments = round2(taxPayments + bescheidParts.taxPayments);
+      unclassified = round2(unclassified + bescheidParts.unclassified);
+      yearBucket.income = round2(yearBucket.income + bescheidParts.income);
+      yearBucket.expenses = round2(yearBucket.expenses + bescheidParts.expenses);
+      yearBucket.taxPayments = round2(
+        yearBucket.taxPayments + bescheidParts.taxPayments
+      );
+      yearBucket.unclassified = round2(
+        yearBucket.unclassified + bescheidParts.unclassified
+      );
+      byYearMap.set(doc.year, yearBucket);
+
+      for (const part of bescheidParts.parts) {
+        const cat = byCategoryMap.get(part.label) || {
+          kind: part.kind,
+          amount: 0,
+        };
+        cat.amount = round2(cat.amount + part.amount);
+        if (cat.kind === 'unknown' && part.kind !== 'unknown') {
+          cat.kind = part.kind;
+        }
+        byCategoryMap.set(part.label, cat);
+      }
+      continue;
+    }
+
+    if (doc.taxAmount == null || !Number.isFinite(doc.taxAmount)) continue;
+    const amount = Math.abs(doc.taxAmount);
+    if (amount <= 0) continue;
+    documentCountWithAmount += 1;
+    const kind = documentKind(doc);
     if (kind === 'income') {
       income = round2(income + amount);
       yearBucket.income = round2(yearBucket.income + amount);
@@ -377,7 +444,13 @@ export function buildReceiptBreakdown(docs: DocRow[]): ReceiptBreakdown {
     }
     byYearMap.set(doc.year, yearBucket);
 
-    const label = categoryLabelForBreakdown(doc);
+    const label = categoryLabelForBreakdown({
+      taxCategory: doc.taxCategory,
+      categoryName: doc.categoryName,
+      taxLineCategory: doc.taxLineCategory,
+      fileName: doc.fileName,
+      kind,
+    });
     const cat = byCategoryMap.get(label) || { kind, amount: 0 };
     cat.amount = round2(cat.amount + amount);
     // Prefer a concrete kind over unknown if mixed

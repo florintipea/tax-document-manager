@@ -52,15 +52,96 @@ describe('classifyDocumentAmount', () => {
     ).toBe('tax_payment');
   });
 
-  it('keeps opaque Sonstiges unclassified instead of forcing expense', () => {
+  it('keeps bare Sonstiges unclassified instead of forcing expense', () => {
     expect(classifyDocumentAmount({ taxCategory: 'Sonstiges' })).toBe('unknown');
     expect(classifyDocumentAmount({ taxCategory: null, categoryName: null })).toBe(
       'unknown'
     );
   });
+
+  it('recovers bucket from filename when folder is Sonstiges', () => {
+    expect(
+      classifyDocumentAmount({
+        taxCategory: 'Sonstiges',
+        categoryName: 'Sonstiges',
+        fileName: 'Lohnabrechnung_2024.pdf',
+      })
+    ).toBe('income');
+    expect(
+      classifyDocumentAmount({
+        taxCategory: 'sonstige_einnahmen',
+        categoryName: 'Sonstiges',
+        fileName: 'Einkommensteuerbescheid_2024.pdf',
+      })
+    ).toBe('tax_payment');
+    expect(
+      classifyDocumentAmount({
+        taxCategory: 'Sonstiges',
+        fileName: 'Apotheke_Rezept_Quittung.pdf',
+      })
+    ).toBe('expense');
+  });
+
+  it('keeps bank/Kontoauszug as unknown (no fake Einnahmen)', () => {
+    expect(classifyDocumentAmount({ taxCategory: 'bank' })).toBe('unknown');
+    expect(
+      classifyDocumentAmount({
+        taxCategory: 'bank',
+        categoryName: 'Kontoauszüge',
+        fileName: 'Kontoauszug_Sparkasse.pdf',
+      })
+    ).toBe('unknown');
+  });
+
+  it('maps Steuerdokument / tax hint to tax_payment', () => {
+    expect(classifyDocumentAmount({ taxCategory: 'tax' })).toBe('tax_payment');
+    expect(
+      classifyDocumentAmount({ categoryName: 'Steuerdokumente' })
+    ).toBe('tax_payment');
+  });
 });
 
 describe('buildReceiptBreakdown', () => {
+  it('does not dump Sonstiges/Bescheid totals into Unklar when filename is clear', () => {
+    const breakdown = buildReceiptBreakdown([
+      {
+        year: 2024,
+        date: new Date('2024-06-01'),
+        taxAmount: 165_000,
+        isTaxRelevant: true,
+        taxRelevantStatus: 'relevant',
+        taxCategory: 'sonstige_einnahmen',
+        categoryName: 'Sonstiges',
+        fileName: 'Einkommensteuerbescheid_2024.pdf',
+      },
+      {
+        year: 2024,
+        date: new Date('2024-07-01'),
+        taxAmount: 2400,
+        isTaxRelevant: true,
+        taxRelevantStatus: 'relevant',
+        taxCategory: 'bank',
+        categoryName: 'Kontoauszüge',
+        fileName: 'Kontoauszug.pdf',
+      },
+      {
+        year: 2026,
+        date: new Date('2026-01-01'),
+        taxAmount: 2.47,
+        isTaxRelevant: true,
+        taxRelevantStatus: 'relevant',
+        taxCategory: 'Sonstiges',
+        yearNeedsReview: true,
+        fileName: 'scan_noise.jpg',
+      },
+    ]);
+    expect(breakdown.taxPayments).toBe(165_000);
+    expect(breakdown.unclassified).toBe(2400);
+    expect(breakdown.income).toBe(0);
+    // provisional tiny 2026 noise skipped
+    expect(breakdown.byYear.some((y) => y.year === 2026)).toBe(false);
+  });
+
   it('splits income vs expense vs unclassified instead of one opaque sum', () => {
     const breakdown = buildReceiptBreakdown([
       {

@@ -32,9 +32,8 @@ import {
 import { MissingDocumentsPanel } from "@/components/documents/missing-documents-panel";
 import { TaxRelevanceReviewQueue } from "@/components/documents/tax-relevance-review-queue";
 import { BelegImpactCard } from "@/components/documents/beleg-impact-card";
-import type { BelegImpactPreview } from "@/lib/tax/beleg-impact";
 import { BescheidImportPrompt } from "@/components/documents/bescheid-import-prompt";
-
+import type { BelegImpactPreview } from "@/lib/tax/beleg-impact";
 type BescheidClientPreview = {
   detected: boolean;
   documentId?: string;
@@ -53,6 +52,8 @@ type BescheidClientPreview = {
   }>;
   lines: Array<{ key: string; labelDe: string; amount: number | null }>;
   extractionNoteDe?: string | null;
+  pageCount?: number | null;
+  pagesProcessed?: number | null;
   fieldsUpdated?: string[];
 };
 
@@ -67,8 +68,7 @@ export default function DocumentsPage() {
   const [duplicateDialog, setDuplicateDialog] = useState<DuplicateUploadItem[] | null>(null);
   const [expandedExtractionId, setExpandedExtractionId] = useState<string | null>(null);
   const [impactPreviews, setImpactPreviews] = useState<BelegImpactPreview[]>([]);
-  const [bescheidPreview, setBescheidPreview] =
-    useState<BescheidClientPreview | null>(null);
+  const [bescheidPreview, setBescheidPreview] = useState<BescheidClientPreview | null>(null);
   const checklistYear = filters.year
     ? Number(filters.year)
     : new Date().getFullYear() - 1;
@@ -279,9 +279,18 @@ export default function DocumentsPage() {
       }
       return response.json();
     },
-    onSuccess: () => {
+    onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["documents"] });
-      toast.success(t("documents.recategorizeSuccess"));
+      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      queryClient.invalidateQueries({ queryKey: ["finance"] });
+      const n = typeof data?.reclassifiedFromUnclear === "number"
+        ? data.reclassifiedFromUnclear
+        : null;
+      toast.success(
+        n != null && n > 0
+          ? `${t("documents.recategorizeSuccess")} (${n} aus Unklar)`
+          : t("documents.recategorizeSuccess")
+      );
     },
     onError: () => {
       toast.error(t("documents.recategorizeFailed"));
@@ -476,11 +485,12 @@ export default function DocumentsPage() {
           {bescheidPreview && (
             <BescheidImportPrompt
               preview={bescheidPreview}
-              onDismiss={() => setBescheidPreview(null)}
               onApplied={() => {
+                setBescheidPreview(null);
                 queryClient.invalidateQueries({ queryKey: ["documents"] });
-                queryClient.invalidateQueries({ queryKey: ["documents-missing"] });
+                queryClient.invalidateQueries({ queryKey: ["dashboard"] });
               }}
+              onDismiss={() => setBescheidPreview(null)}
             />
           )}
 

@@ -106,8 +106,10 @@ const BELEG_TO_ELSTER: Record<DeBelegCategory, BelegElsterMapping> = {
     storageCategory: 'Steuerdokumente',
     anlage: 'Sonstige',
     fieldKey: 'sonst.steuerdok',
-    fieldLabelDe: 'Steuerdokument (Hinweis)',
-    elsterHintDe: 'Als Nachweis / Abgleich in Mein ELSTER nutzen — Beträge nicht doppelt eintragen',
+    fieldLabelDe: 'Steuerdokument / Bescheid (Hinweis)',
+    elsterHintDe:
+      'Als Nachweis / Abgleich in Mein ELSTER nutzen — Beträge nicht doppelt als Ausgaben eintragen',
+    // null kind: dashboard maps Bescheid/Steuerdok → tax_payment via classifyDocumentAmount
     taxLineCategory: null,
     taxLineKind: null,
     needsReviewAlways: true,
@@ -176,8 +178,9 @@ const BELEG_TO_ELSTER: Record<DeBelegCategory, BelegElsterMapping> = {
     fieldKey: 'sonst.uncategorized',
     fieldLabelDe: 'Unkategorisierte Belege',
     elsterHintDe: 'Passende Anlage in Mein ELSTER manuell wählen — bitte prüfen',
-    taxLineCategory: 'sonstige_einnahmen',
-    taxLineKind: 'expense',
+    // Do NOT default to sonstige_einnahmen — that dumped all unclear docs into one fake income bucket.
+    taxLineCategory: null,
+    taxLineKind: null,
     needsReviewAlways: true,
     confidenceWhenNoAmount: 'low',
   },

@@ -2,7 +2,9 @@ import { NextResponse } from 'next/server';
 import { requireSessionUserId } from '@/lib/auth/session';
 import { db } from '@/lib/db/client';
 import { buildFinanceOverview } from '@/lib/dashboard/finance-overview';
+import { classifyDocumentAmount } from '@/lib/dashboard/document-amount-kind';
 import { mapBelegToElster } from '@/lib/tax/beleg-to-elster';
+import type { BescheidAmountField } from '@/lib/tax/bescheid-amounts';
 
 /**
  * Dashboard finance charts — reads persisted User Steuerprofil + calculatorDraft
@@ -70,10 +72,13 @@ export async function GET() {
         select: {
           year: true,
           date: true,
+          name: true,
+          originalName: true,
           taxAmount: true,
           isTaxRelevant: true,
           taxRelevantStatus: true,
           taxCategory: true,
+          extractedData: true,
           category: { select: { name: true } },
         },
         take: 500,
@@ -93,12 +98,39 @@ export async function GET() {
       grenzgaenger,
       documents: documents.map((d) => {
         const categoryName = d.category?.name ?? null;
-        // Prefer stored taxCategory; fall back to folder category for ELSTER line kind.
-        // Skip opaque Sonstiges — classifyDocumentAmount treats that as unknown.
-        const mapping = mapBelegToElster(d.taxCategory || categoryName);
-        const isOpaqueSonstiges =
-          mapping.storageCategory === 'Sonstiges' &&
-          mapping.taxLineCategory === 'sonstige_einnahmen';
+        const fileName = d.originalName || d.name || null;
+        const mapping = mapBelegToElster(d.taxCategory || categoryName || fileName, {
+          fileName: fileName || undefined,
+        });
+
+        let bescheidAmounts: BescheidAmountField[] | null = null;
+        let yearNeedsReview: boolean | null = null;
+        try {
+          const raw =
+            typeof d.extractedData === 'string'
+              ? JSON.parse(d.extractedData)
+              : d.extractedData;
+          const nested =
+            raw?.extractedData?.bescheidAmounts || raw?.bescheidAmounts;
+          if (Array.isArray(nested) && nested.length > 0) {
+            bescheidAmounts = nested as BescheidAmountField[];
+          }
+          if (raw?.yearNeedsReview === true || raw?.extractedData?.yearNeedsReview === true) {
+            yearNeedsReview = true;
+          }
+        } catch {
+          bescheidAmounts = null;
+        }
+
+        // Re-classify at read time so legacy Sonstiges/bank rows fill buckets without waiting for DB rewrite
+        const kind = classifyDocumentAmount({
+          taxCategory: d.taxCategory,
+          categoryName,
+          taxLineKind: mapping.taxLineKind,
+          taxLineCategory: mapping.taxLineCategory,
+          fileName,
+        });
+
         return {
           year: d.year,
           date: d.date,
@@ -107,8 +139,14 @@ export async function GET() {
           taxRelevantStatus: d.taxRelevantStatus,
           taxCategory: d.taxCategory,
           categoryName,
-          taxLineKind: isOpaqueSonstiges ? null : mapping.taxLineKind,
-          taxLineCategory: isOpaqueSonstiges ? null : mapping.taxLineCategory,
+          fileName,
+          taxLineKind:
+            kind === 'unknown'
+              ? mapping.taxLineKind
+              : (kind as 'income' | 'expense' | 'tax_payment'),
+          taxLineCategory: mapping.taxLineCategory,
+          bescheidAmounts,
+          yearNeedsReview,
         };
       }),
     });

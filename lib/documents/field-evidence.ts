@@ -17,7 +17,17 @@ export type ExtractableFieldKey =
   | 'taxAmount'
   | 'category'
   | 'taxCategory'
-  | 'isTaxRelevant';
+  | 'isTaxRelevant'
+  | 'employmentIncome'
+  | 'summeEinkuenfte'
+  | 'taxWithheld'
+  | 'kirchensteuer'
+  | 'solidaritaetszuschlag'
+  | 'festgesetzteEinkommensteuer'
+  | 'vorauszahlungen'
+  | 'sonderausgaben'
+  | 'werbungskosten'
+  | 'erstattungOderNachzahlung';
 
 export interface FieldEvidence {
   /** 1-based page estimate when possible */
@@ -55,6 +65,16 @@ const FIELD_LABELS_DE: Record<ExtractableFieldKey, string> = {
   category: 'Kategorie',
   taxCategory: 'Steuerart',
   isTaxRelevant: 'Steuerrelevant',
+  employmentIncome: 'Bruttoarbeitslohn / Einkünfte',
+  summeEinkuenfte: 'Summe der Einkünfte',
+  taxWithheld: 'Lohnsteuer',
+  kirchensteuer: 'Kirchensteuer',
+  solidaritaetszuschlag: 'Solidaritätszuschlag',
+  festgesetzteEinkommensteuer: 'Festgesetzte Einkommensteuer',
+  vorauszahlungen: 'Vorauszahlungen',
+  sonderausgaben: 'Sonderausgaben',
+  werbungskosten: 'Werbungskosten',
+  erstattungOderNachzahlung: 'Erstattung / Nachzahlung',
 };
 
 /** Split plain text into page chunks (form-feed or heuristic ~3500 chars). */
@@ -191,6 +211,12 @@ export function buildExtractionFields(input: {
   isTaxRelevant?: boolean;
   overallConfidence?: number | null;
   sortMethod?: 'ai' | 'rules';
+  /** Bescheid line amounts — show found values; null only when truly missing */
+  bescheidAmounts?: Array<{
+    key: ExtractableFieldKey;
+    labelDe?: string;
+    value: number | null;
+  }>;
 }): ExtractionFieldsPayload {
   const text = (input.extractedText || '').trim();
   const hasText = text.length > 0;
@@ -209,7 +235,12 @@ export function buildExtractionFields(input: {
   const effectiveOverall =
     status === 'ok' ? overall : clampConfidence(Math.min(overall, 0.55));
 
-  const fieldBase = (key: ExtractableFieldKey, value: ExtractedField['value'], confAdj: number) => {
+  const fieldBase = (
+    key: ExtractableFieldKey,
+    value: ExtractedField['value'],
+    confAdj: number,
+    labelDe?: string
+  ) => {
     const evidence = findEvidenceInText(text, value, input.fileName);
     let confidence = clampConfidence(effectiveOverall * confAdj);
     if (!hasText) {
@@ -218,10 +249,12 @@ export function buildExtractionFields(input: {
       confidence = clampConfidence(Math.min(1, confidence + 0.08));
     } else if (evidence?.source === 'filename') {
       confidence = clampConfidence(Math.min(confidence, 0.62));
+    } else if (value == null) {
+      confidence = clampConfidence(Math.min(confidence, 0.35));
     }
     return {
       key,
-      labelDe: FIELD_LABELS_DE[key],
+      labelDe: labelDe || FIELD_LABELS_DE[key] || key,
       value: value ?? null,
       confidence,
       evidence,
@@ -235,6 +268,20 @@ export function buildExtractionFields(input: {
     fieldBase('taxCategory', input.taxCategory ?? null, 0.85),
     fieldBase('isTaxRelevant', input.isTaxRelevant ?? false, 0.9),
   ];
+
+  if (input.bescheidAmounts?.length) {
+    for (const row of input.bescheidAmounts) {
+      if (!(row.key in FIELD_LABELS_DE)) continue;
+      fields.push(
+        fieldBase(
+          row.key,
+          row.value,
+          row.value != null ? 0.85 : 0.3,
+          row.labelDe
+        )
+      );
+    }
+  }
 
   return {
     status: hasText ? status : 'no_text',
@@ -261,7 +308,20 @@ export function mergeFieldCorrections(
       const c = byKey.get(f.key);
       if (!c) return f;
       let parsed: string | number | boolean = c.correctedValue;
-      if (f.key === 'year' || f.key === 'taxAmount') {
+      if (
+        f.key === 'year' ||
+        f.key === 'taxAmount' ||
+        f.key === 'employmentIncome' ||
+        f.key === 'summeEinkuenfte' ||
+        f.key === 'taxWithheld' ||
+        f.key === 'kirchensteuer' ||
+        f.key === 'solidaritaetszuschlag' ||
+        f.key === 'festgesetzteEinkommensteuer' ||
+        f.key === 'vorauszahlungen' ||
+        f.key === 'sonderausgaben' ||
+        f.key === 'werbungskosten' ||
+        f.key === 'erstattungOderNachzahlung'
+      ) {
         const n = Number(String(c.correctedValue).replace(',', '.'));
         if (Number.isFinite(n)) parsed = n;
       } else if (f.key === 'isTaxRelevant') {

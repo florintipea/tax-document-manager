@@ -22,6 +22,16 @@ export const extractableFieldKeySchema = z.enum([
   'category',
   'taxCategory',
   'isTaxRelevant',
+  'employmentIncome',
+  'summeEinkuenfte',
+  'taxWithheld',
+  'kirchensteuer',
+  'solidaritaetszuschlag',
+  'festgesetzteEinkommensteuer',
+  'vorauszahlungen',
+  'sonderausgaben',
+  'werbungskosten',
+  'erstattungOderNachzahlung',
 ]);
 
 export const extractedFieldSchema = z
@@ -50,7 +60,7 @@ export const extractionFieldsPayloadSchema = z
   .object({
     status: extractionStatusSchema,
     overallConfidence: z.number().min(0).max(1),
-    fields: z.array(extractedFieldSchema).max(20),
+    fields: z.array(extractedFieldSchema).max(30),
     disclaimerDe: z.string().max(500),
   })
   .strict();
@@ -64,6 +74,13 @@ export function clampConfidence(value: unknown, fallback = 0.5): number {
   return n;
 }
 
+const aiAmountFieldSchema = z
+  .number()
+  .nonnegative()
+  .finite()
+  .nullable()
+  .optional();
+
 /** Strict schema for raw AI JSON (before rules enrichment). */
 export const aiExtractionJsonSchema = z
   .object({
@@ -74,6 +91,21 @@ export const aiExtractionJsonSchema = z
     year: z.number().int().min(1990).max(2100).nullable().optional(),
     confidence: z.number().min(0).max(1),
     suggestions: z.array(z.string().max(500)).max(20).optional(),
+    /** Optional DE Bescheid breakdown — never invent; omit or null if unknown */
+    amounts: z
+      .object({
+        employmentIncome: aiAmountFieldSchema,
+        summeEinkuenfte: aiAmountFieldSchema,
+        taxWithheld: aiAmountFieldSchema,
+        kirchensteuer: aiAmountFieldSchema,
+        solidaritaetszuschlag: aiAmountFieldSchema,
+        festgesetzteEinkommensteuer: aiAmountFieldSchema,
+        vorauszahlungen: aiAmountFieldSchema,
+        sonderausgaben: aiAmountFieldSchema,
+        werbungskosten: aiAmountFieldSchema,
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -122,6 +154,38 @@ export function parseAiExtractionJson(raw: unknown): AiExtractionJson | null {
   const input = { ...(raw as Record<string, unknown>) };
   if ('confidence' in input) {
     input.confidence = clampConfidence(input.confidence);
+  }
+  // Drop unknown top-level keys so nested extras don't fail strict parse
+  const allowed = new Set([
+    'isTaxRelevant',
+    'category',
+    'taxCategory',
+    'taxAmount',
+    'year',
+    'confidence',
+    'suggestions',
+    'amounts',
+  ]);
+  for (const k of Object.keys(input)) {
+    if (!allowed.has(k)) delete input[k];
+  }
+  if (input.amounts && typeof input.amounts === 'object' && !Array.isArray(input.amounts)) {
+    const am = { ...(input.amounts as Record<string, unknown>) };
+    const amountKeys = new Set([
+      'employmentIncome',
+      'summeEinkuenfte',
+      'taxWithheld',
+      'kirchensteuer',
+      'solidaritaetszuschlag',
+      'festgesetzteEinkommensteuer',
+      'vorauszahlungen',
+      'sonderausgaben',
+      'werbungskosten',
+    ]);
+    for (const k of Object.keys(am)) {
+      if (!amountKeys.has(k)) delete am[k];
+    }
+    input.amounts = am;
   }
   const parsed = aiExtractionJsonSchema.safeParse(input);
   return parsed.success ? parsed.data : null;

@@ -25,6 +25,8 @@ import {
   isHealthReceiptText,
 } from '@/lib/tax/health-receipt';
 import { matchDeductibleBucket } from '@/lib/tax/deductible-catalog';
+import { mapBelegToElster } from '@/lib/tax/beleg-to-elster';
+import { suggestedTaxCategoryForPersist } from '@/lib/dashboard/document-amount-kind';
 
 type DbDocument = {
   id: string;
@@ -49,9 +51,8 @@ export async function analyzeAndUpdateDocument(
     ? computeContentHash(extractedText)
     : null;
 
-  // Always re-read PDFs so multi-page extracts aren't stuck on an old 10k truncate.
-  const isPdf = (document.mimeType || '').toLowerCase().includes('pdf');
-  const needsFileRead = !extractedText || isPdf;
+  // Avoid loading full PDFs into RAM when text is already stored (Starter ~512MB).
+  const needsFileRead = !extractedText;
   const filePath = resolveDocumentFilePath(document.userId, document.fileUrl);
   if (filePath && needsFileRead) {
     let buffer: Buffer | null = null;
@@ -66,17 +67,9 @@ export async function analyzeAndUpdateDocument(
           ? computeContentHash(extractedText)
           : contentHash;
         const note = extractionNoteSuggestion(extracted.note, language);
-        const pageHint =
-          extracted.pagesProcessed != null && extracted.pagesProcessed > 0
-            ? `PDF: ${extracted.pagesProcessed} Seite(n) verarbeitet${
-                extracted.pageCount != null
-                  ? ` (Dokument: ${extracted.pageCount})`
-                  : ''
-              }.`
-            : null;
-        const combined = [pageHint, note].filter(Boolean).join(' ');
-        if (combined) {
-          (document as { _extractNote?: string })._extractNote = combined;
+        if (note) {
+          // Attached after analysis below
+          (document as { _extractNote?: string })._extractNote = note;
         }
       } catch (error) {
         console.error('Failed to extract text during reanalysis:', error);
@@ -105,12 +98,7 @@ export async function analyzeAndUpdateDocument(
     categoryId = await findOrCreateCategory(db, analysis.category, country);
   }
 
-  const storeCap = /bescheid|elster|festsetzung/i.test(
-    `${document.originalName || ''} ${document.name || ''} ${extractedText.slice(0, 400)}`
-  )
-    ? 250_000
-    : 100_000;
-  const textForStore = extractedText.substring(0, storeCap) || null;
+  const textForStore = extractedText.substring(0, 10000) || null;
   // Release long extract before DB write + profile refresh.
   extractedText = textForStore || '';
   const encryptedExtract = textForStore ? protectPiiField(textForStore) : null;
@@ -120,9 +108,10 @@ export async function analyzeAndUpdateDocument(
     Number.isFinite(analysis.taxAmount) &&
     Math.abs(analysis.taxAmount) > 0;
 
+  const fileName = document.originalName || document.name;
   const deductibleMatch = matchDeductibleBucket({
     country,
-    fileName: document.originalName || document.name,
+    fileName,
     content: textForStore,
     categoryName: analysis.category,
     taxCategory: analysis.taxCategory,
@@ -134,11 +123,7 @@ export async function analyzeAndUpdateDocument(
     analysis.taxCategory = deductibleMatch.entry.taxCategoryAliases[0];
   }
   if (
-    isHealthReceiptText(
-      document.originalName || document.name,
-      textForStore,
-      analysis.category
-    )
+    isHealthReceiptText(fileName, textForStore, analysis.category)
   ) {
     const health = healthReceiptLabels();
     analysis.taxCategory = health.taxCategory;
@@ -151,6 +136,32 @@ export async function analyzeAndUpdateDocument(
       deductibleMatch.typicallyDeductibleNoteDe,
       ...(analysis.suggestions || []),
     ];
+  }
+
+  // Persist a concrete finance bucket instead of opaque Sonstiges / bank-as-default
+  const suggested = suggestedTaxCategoryForPersist({
+    taxCategory: analysis.taxCategory,
+    categoryName: analysis.category,
+    fileName,
+    contentSnippet: textForStore,
+  });
+  const weakTaxCategory =
+    !analysis.taxCategory ||
+    /^(sonstiges|sonstige_einnahmen|other|unclear|bank)$/i.test(
+      analysis.taxCategory
+    );
+  if (weakTaxCategory && suggested.taxLineKind !== 'unknown') {
+    analysis.taxCategory = suggested.taxCategory;
+  } else if (!analysis.taxCategory) {
+    const mapping = mapBelegToElster(analysis.category, {
+      fileName,
+      content: textForStore || undefined,
+    });
+    if (mapping.taxLineCategory) {
+      analysis.taxCategory = mapping.taxLineCategory;
+    } else if (suggested.taxCategory !== 'unclear') {
+      analysis.taxCategory = suggested.taxCategory;
+    }
   }
 
   const relevance = decideTaxRelevance({
@@ -172,7 +183,15 @@ export async function analyzeAndUpdateDocument(
       ? analysis.extractedData
       : {}),
     taxRelevance: relevance,
+    amountKind: suggested.taxLineKind,
+    yearNeedsReview: analysis.yearNeedsReview === true,
   };
+
+  // Prefer evidenced year; avoid inventing current calendar year for tiny OCR noise
+  let yearToStore = analysis.year || new Date().getFullYear();
+  if (analysis.yearNeedsReview && !analysis.year) {
+    yearToStore = new Date().getFullYear();
+  }
 
   const updated = await db.document.update({
     where: { id: document.id },
@@ -186,7 +205,7 @@ export async function analyzeAndUpdateDocument(
       taxAmount: analysis.taxAmount || null,
       taxCategory: analysis.taxCategory || null,
       categoryId,
-      year: analysis.year || new Date().getFullYear(),
+      year: yearToStore,
       ...(fileHash ? { fileHash } : {}),
       ...(contentHash ? { contentHash } : {}),
       extractedText: encryptedExtract,

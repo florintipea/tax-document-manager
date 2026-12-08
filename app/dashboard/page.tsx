@@ -102,9 +102,6 @@ export default function DashboardPage() {
             </p>
           </div>
 
-          {/* Steuer-Cockpit first — hard to miss after login (not below Referral/Happy-Path). */}
-          <LiveTaxCockpitPanel />
-
           <TwoFactorNudge enabled={twoFactorEnabled} />
           <HappyPathStrip />
 
@@ -230,6 +227,9 @@ export default function DashboardPage() {
               </div>
             </Link>
           </div>
+
+          {/* Steuer-Cockpit further down: compact by default, expand for full details */}
+          <LiveTaxCockpitPanel />
 
           <div className="mb-8 grid grid-cols-1 gap-6 lg:grid-cols-2">
             <div className="rounded-lg bg-white p-6 shadow dark:bg-gray-800">
