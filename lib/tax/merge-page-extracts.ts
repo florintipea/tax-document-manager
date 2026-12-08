@@ -113,7 +113,7 @@ export function extractPriorElsterAcrossPages(
       const next = extract[key];
       const prev = merged[key];
       if (next && (!prev || extract.confidence > (merged.confidence || 0))) {
-        (merged as Record<string, unknown>)[key] = next;
+        (merged as unknown as Record<string, unknown>)[key] = next;
       }
     }
     if (extract.numberOfChildren != null) {
@@ -129,7 +129,7 @@ export function extractPriorElsterAcrossPages(
       const next = extract[k] as number | null | undefined;
       const prev = merged[k] as number | null | undefined;
       if (isBetterAmount(k, prev, next, pageIdx)) {
-        (merged as Record<string, unknown>)[k] = next;
+        (merged as unknown as Record<string, unknown>)[k] = next;
       }
     }
     if (extract.hasRentalIncome) merged.hasRentalIncome = true;
@@ -143,13 +143,13 @@ export function extractPriorElsterAcrossPages(
     merged.detected = true;
     for (const key of STRING_KEYS) {
       if (!merged[key] && full[key]) {
-        (merged as Record<string, unknown>)[key] = full[key];
+        (merged as unknown as Record<string, unknown>)[key] = full[key];
       }
     }
     for (const key of TOTALISH_KEYS) {
       const k = key as AmountKey;
       if (merged[k] == null && full[k] != null) {
-        (merged as Record<string, unknown>)[k] = full[k];
+        (merged as unknown as Record<string, unknown>)[k] = full[k];
       }
     }
     if (merged.numberOfChildren == null && full.numberOfChildren != null) {
