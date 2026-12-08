@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+.tts_engine.json
+.tts_engine.name
+out/
+models/*.onnx
+models/*.onnx.json
+bin/piper
+*.raw.wav
+.DS_Store
+dist/
+*.egg-info/

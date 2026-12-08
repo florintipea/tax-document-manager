@@ -1,0 +1,13 @@
+{
+  "fictional": true,
+  "name": "Alex Beispiel",
+  "country": "DE",
+  "hasEmploymentIncome": true,
+  "hasSelfEmployment": false,
+  "hasCapitalIncome": false,
+  "hasRentalIncome": false,
+  "isCrossBorder": false,
+  "numberOfChildren": 0,
+  "deFilingMode": "einzel",
+  "notesDe": "Nur Arbeitnehmer-Pfad — Checkliste soll Lohnsteuerbescheinigung zeigen, nicht Vermietung."
+}

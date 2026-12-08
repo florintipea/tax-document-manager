@@ -1,0 +1,96 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { requireSessionUserId } from '@/lib/auth/session';
+import { db } from '@/lib/db/client';
+import { buildLiveTaxCockpit } from '@/lib/tax/live-cockpit';
+
+/**
+ * GET /api/dashboard/cockpit?year=2025
+ * Live personal tax cockpit — unofficial draft from confirmed docs + profile + calculator.
+ */
+export async function GET(request: NextRequest) {
+  try {
+    const userId = await requireSessionUserId();
+    if (!userId) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    const yearParam = request.nextUrl.searchParams.get('year');
+    const year = yearParam
+      ? parseInt(yearParam, 10)
+      : new Date().getFullYear();
+    if (!Number.isFinite(year) || year < 2000 || year > 2100) {
+      return NextResponse.json({ error: 'Invalid year' }, { status: 400 });
+    }
+
+    const [user, documents, baseline] = await Promise.all([
+      db.user.findUnique({
+        where: { id: userId },
+        select: {
+          country: true,
+          calculatorDraft: true,
+          steuerklasse: true,
+          deFilingMode: true,
+          spouseIncome: true,
+          numberOfChildren: true,
+        },
+      }),
+      db.document.findMany({
+        where: { userId, year },
+        select: {
+          id: true,
+          name: true,
+          year: true,
+          taxAmount: true,
+          taxCategory: true,
+          taxRelevantStatus: true,
+          cockpitIncluded: true,
+          category: { select: { name: true } },
+        },
+        take: 500,
+        orderBy: { date: 'desc' },
+      }),
+      db.virtualYearBaseline.findUnique({
+        where: { userId_year: { userId, year: year - 1 } },
+      }),
+    ]);
+
+    if (!user) {
+      return NextResponse.json({ error: 'User not found' }, { status: 404 });
+    }
+
+    const cockpit = buildLiveTaxCockpit({
+      year,
+      country: user.country || 'DE',
+      documents: documents.map((d) => ({
+        id: d.id,
+        year: d.year,
+        taxAmount: d.taxAmount,
+        taxCategory: d.taxCategory,
+        categoryName: d.category?.name ?? null,
+        taxRelevantStatus: d.taxRelevantStatus,
+        cockpitIncluded: d.cockpitIncluded,
+        name: d.name,
+      })),
+      calculatorDraft: user.calculatorDraft,
+      steuerklasse: user.steuerklasse,
+      deFilingMode: user.deFilingMode,
+      spouseIncome: user.spouseIncome,
+      numberOfChildren: user.numberOfChildren,
+      baseline: baseline
+        ? {
+            year: baseline.year,
+            linesJson: baseline.linesJson,
+            pauschalenJson: baseline.pauschalenJson,
+            priorTotalsJson: baseline.priorTotalsJson,
+            needsReview: baseline.needsReview,
+            noticeDe: baseline.noticeDe,
+          }
+        : null,
+    });
+
+    return NextResponse.json({ cockpit });
+  } catch (error) {
+    console.error('Cockpit GET error:', error);
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+  }
+}
