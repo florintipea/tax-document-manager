@@ -116,6 +116,10 @@ model User {
   /// Banner after prior ELSTER return refreshed Steuerprofil (KI-Vorschlag)
   profileRefreshNotice String?
   profileRefreshedAt   DateTime?
+  /// JSON: per Steuerprofil field { confidence, needsReview, source }
+  profileFieldMeta     String?
+  
+  virtualYearBaselines VirtualYearBaseline[]
   
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
@@ -269,9 +273,18 @@ model Document {
   // Tax info
   year            Int
   date            DateTime
+  /// Legacy boolean — kept in sync with taxRelevantStatus === "relevant"
   isTaxRelevant   Boolean  @default(false)
+  /// Gate: relevant | not_relevant | unclear (default unclear — not counted in totals)
+  taxRelevantStatus String @default("unclear")
+  taxRelevantConfidence Float?
+  /// rules | ai | user | soft
+  taxRelevantSource String?
   taxAmount       Float?
   taxCategory     String?
+  /// Live cockpit: mapped amount included after confirm / soft-confirm
+  cockpitIncluded Boolean @default(false)
+  cockpitIncludedAt DateTime?
   
   // AI extraction
   extractedText   String?
@@ -300,8 +313,38 @@ model Document {
   @@index([userId, fileHash])
   @@index([year])
   @@index([isTaxRelevant])
+  @@index([taxRelevantStatus])
+  @@index([cockpitIncluded])
   @@index([createdAt])
   @@index([extractionStatus])
+}
+
+/// Unofficial year baseline from Vorjahr-Bescheid / prior ELSTER — REFERENCE only
+model VirtualYearBaseline {
+  id               String   @id @default(cuid())
+  userId           String
+  year             Int
+  sourceDocumentId String?
+  /// JSON: known Bescheid lines [{ key, labelDe, amount, confidence, needsReview }]
+  linesJson        String   @default("[]")
+  /// JSON: pauschalen / Freibeträge hints
+  pauschalenJson   String   @default("{}")
+  /// JSON: prior totals (festgesetzte Steuer, etc.) — unverbindlich
+  priorTotalsJson  String   @default("{}")
+  /// JSON: Stammdaten snapshot with per-field confidence / needsReview
+  stammdatenJson   String   @default("{}")
+  confidence       Float    @default(0)
+  needsReview      Boolean  @default(true)
+  noticeDe         String?
+  
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  
+  @@unique([userId, year])
+  @@index([userId])
+  @@index([year])
 }
 
 /// Phase 2: user field corrections for quality — NOT auto ground truth

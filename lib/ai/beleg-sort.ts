@@ -111,7 +111,15 @@ export function normalizeDeBelegCategory(raw: string | null | undefined): DeBele
   if (/mietvertrag|wohnraummietvertrag|untermietvertrag|mietverhältnis|mietverhaeltnis/.test(t)) {
     return 'Mietvertrag';
   }
-  if (/rechnung|quittung|beleg|invoice|receipt|apotheke|arzt/.test(t)) return 'Rechnung';
+  // Apotheke/Gesundheit before generic Rechnung — maps to außergewöhnliche Belastungen
+  if (
+    /apotheke|pharmacy|apothekenbeleg|arzt|ärztin|aerztin|zahnarzt|gesundheit|medizin|rezept|krankenhaustage|physio|heilpraktiker/.test(
+      t
+    )
+  ) {
+    return 'Rechnung'; // storage folder; taxCategory refined below
+  }
+  if (/rechnung|quittung|beleg|invoice|receipt/.test(t)) return 'Rechnung';
   if (/\bmiete\b|wohnraum/.test(t)) return 'Mietvertrag';
 
   const exact = DE_BELEG_CATEGORIES.find((c) => c.toLowerCase() === t);
@@ -135,7 +143,18 @@ function extractYear(fileName: string, fileContent?: string): {
   };
 }
 
-function inferTaxCategory(category: DeBelegCategory): string | undefined {
+function inferTaxCategory(
+  category: DeBelegCategory,
+  searchText?: string
+): string | undefined {
+  if (
+    searchText &&
+    /apotheke|pharmacy|apothekenbeleg|arzt|gesundheit|medizin|rezept|zahnarzt/.test(
+      searchText
+    )
+  ) {
+    return 'gesundheit';
+  }
   switch (category) {
     case 'Lohnabrechnung':
       return 'income';
@@ -186,6 +205,11 @@ function isTaxRelevantText(text: string): boolean {
     'mietvertrag',
     'hausgeld',
     'nebenkosten',
+    'apotheke',
+    'pharmacy',
+    'arzt',
+    'gesundheit',
+    'medizin',
     'invoice',
     'receipt',
     'salary',
@@ -204,19 +228,30 @@ export function classifyBelegRules(
 ): BelegSortResult {
   const searchText = `${fileName} ${fileContent || ''}`.toLowerCase();
   const category = normalizeDeBelegCategory(searchText);
+  const taxCategory = inferTaxCategory(category, searchText);
+  const isHealth = taxCategory === 'gesundheit';
   const isTaxRelevant =
-    category !== 'Sonstiges' || isTaxRelevantText(searchText);
+    category !== 'Sonstiges' || isTaxRelevantText(searchText) || isHealth;
   const hasContent = Boolean(fileContent && fileContent.trim().length > 40);
   const nameHit = normalizeDeBelegCategory(fileName) !== 'Sonstiges';
 
   let confidence = 0.55;
-  if (nameHit && hasContent) confidence = 0.82;
+  // ≥ soft-confirm threshold so Apotheke+Betrag sofort ins Cockpit kann (Undo möglich)
+  if (isHealth && (nameHit || hasContent)) confidence = 0.88;
+  else if (nameHit && hasContent) confidence = 0.82;
   else if (nameHit) confidence = 0.72;
   else if (hasContent && category !== 'Sonstiges') confidence = 0.68;
   else if (hasContent) confidence = 0.5;
 
   const suggestions: string[] = [];
-  if (category === 'Auslandsbeleg') {
+  if (isHealth) {
+    suggestions.push(
+      'Vorschlag: Außergewöhnliche Belastungen / Gesundheitskosten (unverbindlich)'
+    );
+    suggestions.push(
+      'Zumutbare Belastung prüfen — Hilfsmittel, keine Steuerberatung.'
+    );
+  } else if (category === 'Auslandsbeleg') {
     suggestions.push('Für Grenzgänger: Ansässigkeit & Lohnausweis in Mein ELSTER prüfen');
   } else if (category === 'Fahrt') {
     suggestions.push('km und Arbeitstage für Entfernungspauschale notieren');
@@ -233,8 +268,10 @@ export function classifyBelegRules(
 
   return {
     category,
-    categoryLabelDe: categoryLabelDe(category),
-    taxCategory: inferTaxCategory(category),
+    categoryLabelDe: isHealth
+      ? 'Apotheke / Gesundheitskosten'
+      : categoryLabelDe(category),
+    taxCategory,
     isTaxRelevant,
     year: yearInfo.year,
     yearNeedsReview: yearInfo.yearNeedsReview,

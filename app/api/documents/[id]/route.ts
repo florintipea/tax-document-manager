@@ -286,6 +286,11 @@ export async function PATCH(
         taxAmount?: number | null;
         taxCategory?: string | null;
         isTaxRelevant?: boolean;
+        taxRelevantStatus?: string;
+        taxRelevantSource?: string;
+        taxRelevantConfidence?: number;
+        cockpitIncluded?: boolean;
+        cockpitIncludedAt?: Date | null;
       } = {};
 
       if (data.fieldKey === "year") {
@@ -297,7 +302,22 @@ export async function PATCH(
       } else if (data.fieldKey === "taxCategory") {
         updateData.taxCategory = data.correctedValue;
       } else if (data.fieldKey === "isTaxRelevant") {
-        updateData.isTaxRelevant = /^(1|true|ja|yes)$/i.test(data.correctedValue);
+        const relevant = /^(1|true|ja|yes|relevant)$/i.test(data.correctedValue);
+        const notRelevant = /^(0|false|nein|no|not_relevant)$/i.test(
+          data.correctedValue
+        );
+        updateData.isTaxRelevant = relevant;
+        updateData.taxRelevantStatus = relevant
+          ? "relevant"
+          : notRelevant
+            ? "not_relevant"
+            : "unclear";
+        updateData.taxRelevantSource = "user";
+        updateData.taxRelevantConfidence = 1;
+        if (!relevant) {
+          updateData.cockpitIncluded = false;
+          updateData.cockpitIncludedAt = null;
+        }
       }
 
       if (Object.keys(updateData).length > 0) {

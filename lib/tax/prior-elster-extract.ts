@@ -7,7 +7,7 @@ import { normalizeIdNr, emptyToNull } from '@/lib/tax/steuerprofil-fields';
 import { extractLabeledAmount } from '@/lib/tax/extract-euro';
 
 export const PROFILE_REFRESH_NOTICE_DE =
-  'Profil aus früherer Erklärung aktualisiert (bitte prüfen)';
+  'Steuerprofil aus Vorjahr-Bescheid (bitte prüfen)';
 
 export interface PriorElsterProfileExtract {
   detected: boolean;

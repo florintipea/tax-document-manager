@@ -1,0 +1,50 @@
+# Tax-Relevance Gate + Virtueller Bescheid + Live-Cockpit
+
+**Status:** freigegeben (Liviu 1–6 + Produktvision)  
+**Rechtlicher Rahmen (UI-pflichtig):** Hilfsmittel / unverbindliche Schätzung — **keine** Steuerberatung, **kein** offizieller Bescheid, **kein** ELSTER-Auto-Submit.
+
+## A) Tax-Relevance Gate (1–6)
+
+| # | Regel | Umsetzung |
+|---|--------|-----------|
+| 1 | `taxRelevantStatus` = `relevant` \| `not_relevant` \| `unclear` (Default **unclear**) | `Document.taxRelevantStatus`; `isTaxRelevant` nur bei `relevant` |
+| 2 | Dashboard / Missing-Docs / Finance nur **confirmed relevant** | Filter in `finance-overview`, `missing-documents`, Stats |
+| 3 | Regel-Vorschläge für offensichtlichen Non-Tax-Junk | `lib/documents/tax-relevance.ts` |
+| 4 | Prüfliste bei niedriger Konfidenz / unclear | `/api/documents/review-queue` + UI |
+| 5 | Fiktive Gold-Fixtures + Accuracy-Hinweis | `fixtures/quality-dataset/tax-relevance-gold.json` |
+| 6 | Ehrliche UI-Copy | Keine Claims à la „wir senken Ihre Steuer automatisch“ |
+
+## B) Vorjahr-Bescheid → Steuerprofil + Virtueller Bescheid
+
+1. Upload unter **Einstellungen** oder **Dokumente** → Panel „Steuerprofil aus Vorjahr-Bescheid (bitte prüfen)“.
+2. Extraktion Stammdaten (`prior-elster-extract`) mit Konfidenz / `needsReview` in `profileFieldMeta`.
+3. Upsert `VirtualYearBaseline` (Zeilen, Pauschalen, Prior-Totals) — **nur Referenz**.
+4. Label: **Virtuelle Vorschau (unverbindlich)**.
+
+## C) Live-Cockpit (unverbindlich)
+
+Dashboard-Panel zeigt aus bestätigten/relevanten Belegen + Profil + Rechner-Entwurf:
+
+- geschätzte Steuerlast / Zahlungen / Abzüge (inkl. AGB/Gesundheit) / Pauschalen-Referenz
+- Soft-Confirm bei hoher Konfidenz + Undo
+- Rechtlicher Banner immer sichtbar
+
+### Apothekenbeleg-Flow
+
+1. Upload `Apothekenbeleg_….pdf` (oder Dateiname/Text mit Apotheke/Arzt/Gesundheit).
+2. Klassifikation → Kategorie **Gesundheits- / Apothekenkosten**, `taxCategory=gesundheit`, Anlage-Hinweis **Außergewöhnliche Belastungen**.
+3. Betrag extrahiert → Vorschlag **relevant** (soft bei Konfidenz ≥ 0,85) → Sofort-Effekt-Karte: Belegbetrag → Kategorie → **geschätzte absetzbare Position / mögliche Steuerminderung (unverbindlich)**.
+4. Hinweis **zumutbare Belastung** kurz anzeigen.
+5. Ohne Betrag → `unclear`, **keine** Fake-Minderung.
+6. Dashboard-Cockpit aktualisiert Abzüge (AGB), sobald Status `relevant` + `cockpitIncluded`.
+
+## Accuracy note (Ops)
+
+Fiktive Gold-Fixtures sind **Orientierung**, keine Ground-Truth für ML-Training. Nutzerkorrekturen sind Qualitätssignale (`useAsGroundTruth` nur bei explizitem Opt-in). Messwerte: `docs/ops/QUALITY-METRICS.md`.
+
+## APIs
+
+- `PATCH /api/documents/[id]/tax-relevance` — Status / Cockpit-Include
+- `GET /api/documents/review-queue`
+- `GET /api/dashboard/cockpit?year=`
+- Upload-Response: `impactPreviews[]`

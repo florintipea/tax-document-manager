@@ -9,6 +9,7 @@
 | `persona-anstellung.json` | Arbeitnehmer path (Lohn / Anlage N) |
 | `persona-vermietung.json` | Vermieter path (Anlage V) |
 | `sample-docs-meta.json` | Synthetic document metadata for checklist / relations / plausibility |
+| `tax-relevance-gold.json` | Fictional gold cases for tax-relevance gate + Apotheke impact (**accuracy note:** orientation only, not ML ground truth) |
 
 ## How to use
 

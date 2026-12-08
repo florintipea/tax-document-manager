@@ -136,10 +136,20 @@ export interface DocRow {
   date: Date;
   taxAmount: number | null;
   isTaxRelevant: boolean;
+  /** Gate: only "relevant" counts in totals; unclear/not_relevant are separate */
+  taxRelevantStatus?: string | null;
   taxCategory: string | null;
   categoryName?: string | null;
   taxLineKind?: 'income' | 'expense' | null;
   taxLineCategory?: string | null;
+}
+
+function docIsConfirmedRelevant(doc: DocRow): boolean {
+  if (doc.taxRelevantStatus != null) {
+    return doc.taxRelevantStatus === 'relevant';
+  }
+  // Legacy rows without status field
+  return doc.isTaxRelevant === true;
 }
 
 interface UserFinanceContext {
@@ -340,6 +350,7 @@ export function buildReceiptBreakdown(docs: DocRow[]): ReceiptBreakdown {
   let documentCountWithAmount = 0;
 
   for (const doc of docs) {
+    if (!docIsConfirmedRelevant(doc)) continue;
     if (doc.taxAmount == null || !Number.isFinite(doc.taxAmount)) continue;
     const amount = Math.abs(doc.taxAmount);
     if (amount <= 0) continue;
@@ -411,6 +422,7 @@ function documentTotalsForYear(docs: DocRow[], year: number) {
   let expenses = 0;
   let taxPayments = 0;
   for (const doc of docs) {
+    if (!docIsConfirmedRelevant(doc)) continue;
     if (doc.year !== year || doc.taxAmount == null || !Number.isFinite(doc.taxAmount)) continue;
     const amount = Math.abs(doc.taxAmount);
     if (amount <= 0) continue;
@@ -501,6 +513,7 @@ function buildMonthlyFromDocuments(docs: DocRow[], year: number): MonthlyPoint[]
   }));
 
   for (const doc of docs) {
+    if (!docIsConfirmedRelevant(doc)) continue;
     if (doc.year !== year || doc.taxAmount == null || !Number.isFinite(doc.taxAmount)) continue;
     const d = doc.date instanceof Date ? doc.date : new Date(doc.date);
     if (Number.isNaN(d.getTime()) || d.getFullYear() !== year) continue;
@@ -514,7 +527,7 @@ function buildMonthlyFromDocuments(docs: DocRow[], year: number): MonthlyPoint[]
     } else if (kind === 'income') {
       buckets[m].income = round2(buckets[m].income + amount);
       buckets[m].hasIncome = true;
-    } else if (kind === 'tax_payment' || doc.isTaxRelevant) {
+    } else if (kind === 'tax_payment' || docIsConfirmedRelevant(doc)) {
       buckets[m].tax = round2(buckets[m].tax + amount);
       buckets[m].hasTax = true;
     }

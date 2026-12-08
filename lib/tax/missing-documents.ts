@@ -25,6 +25,9 @@ export interface MissingDocMatchInput {
   year: number;
   categoryName?: string | null;
   taxCategory?: string | null;
+  /** Only confirmed relevant docs count as present for checklist */
+  taxRelevantStatus?: string | null;
+  isTaxRelevant?: boolean | null;
 }
 
 export interface UserProfileForMissingDocs {
@@ -383,7 +386,14 @@ export function evaluateMissingDocuments(input: {
         }
   );
 
-  const yearDocs = input.documents.filter((d) => d.year === input.year);
+  const yearDocs = input.documents.filter((d) => {
+    if (d.year !== input.year) return false;
+    // Gate: only confirmed relevant docs satisfy checklist items
+    if (d.taxRelevantStatus != null) {
+      return d.taxRelevantStatus === 'relevant';
+    }
+    return d.isTaxRelevant === true;
+  });
 
   const items: MissingDocResultItem[] = requirements.map((reqItem) => {
     const matched = yearDocs.filter((d) => documentMatches(d, reqItem));

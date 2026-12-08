@@ -55,6 +55,8 @@ export async function GET(request: NextRequest) {
         originalName: true,
         year: true,
         taxCategory: true,
+        taxRelevantStatus: true,
+        isTaxRelevant: true,
         category: { select: { name: true } },
       },
       take: 500,
@@ -70,6 +72,8 @@ export async function GET(request: NextRequest) {
         year: d.year,
         categoryName: d.category?.name || null,
         taxCategory: d.taxCategory,
+        taxRelevantStatus: d.taxRelevantStatus,
+        isTaxRelevant: d.isTaxRelevant,
       })),
     });
 

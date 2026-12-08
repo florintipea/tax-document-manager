@@ -167,12 +167,13 @@ export function PriorElsterUploadPanel({
         <FileText className="mt-0.5 h-5 w-5 shrink-0 text-teal-700 dark:text-teal-300" />
         <div>
           <h3 className="text-base font-semibold text-gray-900 dark:text-white">
-            Frühere ELSTER-Erklärung / Steuerbescheid
+            Steuerprofil aus Vorjahr-Bescheid (bitte prüfen)
           </h3>
           <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">
-            PDF einer früheren Abgabe hochladen. TaxDoc übernimmt nur zuverlässig lesbare
-            Felder ins Steuerprofil (Vorschlag). Hilfsmittel — bitte prüfen. Keine
-            Steuerberatung, keine Auto-Abgabe.
+            PDF einer früheren ELSTER-Erklärung / Steuerbescheid hochladen. TaxDoc baut
+            daraus Stammdaten + eine virtuelle Jahr-Baseline (Referenz). Hilfsmittel /
+            unverbindliche Schätzung — keine Steuerberatung, kein offizieller Bescheid,
+            kein ELSTER-Auto-Submit.
           </p>
         </div>
       </div>

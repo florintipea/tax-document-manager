@@ -29,6 +29,15 @@ import {
 } from "@/lib/security/file-magic";
 import { applyPriorElsterProfileRefresh } from "@/lib/tax/autofill-apply";
 import { PROFILE_REFRESH_NOTICE_DE } from "@/lib/tax/prior-elster-extract";
+import {
+  decideTaxRelevance,
+  taxRelevancePersistFields,
+} from "@/lib/documents/tax-relevance";
+import {
+  healthReceiptLabels,
+  isHealthReceiptText,
+} from "@/lib/tax/health-receipt";
+import { buildBelegImpactPreview } from "@/lib/tax/beleg-impact";
 import { protectPiiField } from "@/lib/security/field-crypto";
 import { writeDocumentFile } from "@/lib/security/file-crypto";
 import {
@@ -108,6 +117,7 @@ export async function POST(request: NextRequest) {
     }
 
     const uploadedDocuments = [];
+    const impactPreviews: ReturnType<typeof buildBelegImpactPreview>[] = [];
     let profileRefreshNotice: string | null = null;
     const profileFieldsUpdated: string[] = [];
     const skippedFiles: string[] = [];
@@ -248,6 +258,43 @@ export async function POST(request: NextRequest) {
         categoryId = await findOrCreateCategory(db, analysis.category, country);
       }
 
+      const hasExtractedAmount =
+        analysis.taxAmount != null &&
+        Number.isFinite(analysis.taxAmount) &&
+        Math.abs(analysis.taxAmount) > 0;
+
+      // Apotheke/Gesundheit → taxCategory gesundheit (außergewöhnliche Belastungen)
+      if (isHealthReceiptText(file.name, textForStore, analysis.category)) {
+        const health = healthReceiptLabels();
+        analysis.taxCategory = health.taxCategory;
+        analysis.suggestions = [
+          health.categoryHintDe,
+          ...(analysis.suggestions || []),
+        ];
+      }
+
+      const relevance = decideTaxRelevance({
+        fileName: file.name,
+        content: textForStore,
+        category: analysis.category || analysis.taxCategory,
+        aiSaysRelevant: analysis.isTaxRelevant,
+        aiConfidence: analysis.confidence,
+        hasExtractedAmount,
+      });
+      const relevanceFields = taxRelevancePersistFields(relevance);
+      if (relevance.reasonDe) {
+        analysis.suggestions = [
+          relevance.reasonDe,
+          ...(analysis.suggestions || []),
+        ];
+      }
+      analysis.extractedData = {
+        ...(typeof analysis.extractedData === "object" && analysis.extractedData
+          ? analysis.extractedData
+          : {}),
+        taxRelevance: relevance,
+      };
+
       const document = await db.document.create({
         data: {
           userId,
@@ -260,7 +307,12 @@ export async function POST(request: NextRequest) {
           mimeType: storedMimeType,
           year: analysis.year || new Date().getFullYear(),
           date: new Date(),
-          isTaxRelevant: analysis.isTaxRelevant || false,
+          isTaxRelevant: relevanceFields.isTaxRelevant,
+          taxRelevantStatus: relevanceFields.taxRelevantStatus,
+          taxRelevantConfidence: relevanceFields.taxRelevantConfidence,
+          taxRelevantSource: relevanceFields.taxRelevantSource,
+          cockpitIncluded: relevanceFields.cockpitIncluded,
+          cockpitIncludedAt: relevanceFields.cockpitIncludedAt,
           taxAmount: analysis.taxAmount || null,
           taxCategory: analysis.taxCategory || null,
           categoryId,
@@ -285,6 +337,10 @@ export async function POST(request: NextRequest) {
           year: true,
           date: true,
           isTaxRelevant: true,
+          taxRelevantStatus: true,
+          taxRelevantConfidence: true,
+          taxRelevantSource: true,
+          cockpitIncluded: true,
           taxAmount: true,
           taxCategory: true,
           aiConfidence: true,
@@ -302,6 +358,18 @@ export async function POST(request: NextRequest) {
 
       const formattedDocument = formatDocumentResponse(document);
       uploadedDocuments.push(formattedDocument);
+      impactPreviews.push(
+        buildBelegImpactPreview({
+          documentId: document.id,
+          fileName: file.name,
+          content: textForStore,
+          categoryName: analysis.category || document.category?.name || null,
+          taxCategory: document.taxCategory,
+          taxAmount: document.taxAmount,
+          taxRelevantStatus: document.taxRelevantStatus,
+          cockpitIncluded: document.cockpitIncluded,
+        })
+      );
 
       try {
         const profileResult = await applyPriorElsterProfileRefresh({
@@ -436,6 +504,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       message: "Files uploaded successfully",
       documents: uploadedDocuments,
+      impactPreviews,
       skippedFiles,
       contentDuplicates,
       hasContentDuplicates: contentDuplicates.length > 0,

@@ -30,6 +30,9 @@ import {
   ExtractionToggleButton,
 } from "@/components/documents/document-extraction-panel";
 import { MissingDocumentsPanel } from "@/components/documents/missing-documents-panel";
+import { TaxRelevanceReviewQueue } from "@/components/documents/tax-relevance-review-queue";
+import { BelegImpactCard } from "@/components/documents/beleg-impact-card";
+import type { BelegImpactPreview } from "@/lib/tax/beleg-impact";
 
 export default function DocumentsPage() {
   const { status } = useSession();
@@ -41,6 +44,7 @@ export default function DocumentsPage() {
   const [showCamera, setShowCamera] = useState(false);
   const [duplicateDialog, setDuplicateDialog] = useState<DuplicateUploadItem[] | null>(null);
   const [expandedExtractionId, setExpandedExtractionId] = useState<string | null>(null);
+  const [impactPreviews, setImpactPreviews] = useState<BelegImpactPreview[]>([]);
   const checklistYear = filters.year
     ? Number(filters.year)
     : new Date().getFullYear() - 1;
@@ -137,6 +141,7 @@ export default function DocumentsPage() {
     mutationFn: async (files: File[]) => {
       const CHUNK = uploadLimits.uploadChunkSize;
       const allDocs: Document[] = [];
+      const allImpacts: BelegImpactPreview[] = [];
       const skippedFiles: string[] = [];
       const contentDuplicates: DuplicateUploadItem[] = [];
       // Keine künstliche Datei-Obergrenze — große Auswahl in Paketen hochladen.
@@ -163,6 +168,9 @@ export default function DocumentsPage() {
           continue;
         }
         allDocs.push(...(data.documents || []));
+        if (Array.isArray(data.impactPreviews)) {
+          allImpacts.push(...data.impactPreviews);
+        }
         if (Array.isArray(data.skippedFiles)) skippedFiles.push(...data.skippedFiles);
         if (Array.isArray(data.contentDuplicates)) {
           contentDuplicates.push(...data.contentDuplicates);
@@ -177,6 +185,7 @@ export default function DocumentsPage() {
 
       return {
         documents: allDocs,
+        impactPreviews: allImpacts,
         skippedFiles,
         contentDuplicates,
         hasContentDuplicates: contentDuplicates.length > 0,
@@ -186,7 +195,15 @@ export default function DocumentsPage() {
       queryClient.invalidateQueries({ queryKey: ["documents"] });
       queryClient.invalidateQueries({ queryKey: ["documents-missing"] });
       const uploaded = data?.documents || [];
-      const taxRelevantCount = uploaded.filter((d: Document) => d.isTaxRelevant).length;
+      const taxRelevantCount = uploaded.filter(
+        (d: Document & { taxRelevantStatus?: string }) =>
+          d.taxRelevantStatus === "relevant" ||
+          (d.taxRelevantStatus == null && d.isTaxRelevant)
+      ).length;
+
+      if (Array.isArray(data?.impactPreviews) && data.impactPreviews.length > 0) {
+        setImpactPreviews(data.impactPreviews);
+      }
 
       if (data?.skippedFiles?.length) {
         toast.error(`Skipped ${data.skippedFiles.length} file(s): ${data.skippedFiles.join(", ")}`);
@@ -419,6 +436,19 @@ export default function DocumentsPage() {
               }}
             />
           </div>
+
+          {impactPreviews.length > 0 && (
+            <BelegImpactCard
+              impacts={impactPreviews}
+              onDismiss={() => setImpactPreviews([])}
+              onConfirmed={() => {
+                queryClient.invalidateQueries({ queryKey: ["documents"] });
+                queryClient.invalidateQueries({ queryKey: ["documents-missing"] });
+              }}
+            />
+          )}
+
+          <TaxRelevanceReviewQueue />
 
           <div className="mb-8">
             <MissingDocumentsPanel

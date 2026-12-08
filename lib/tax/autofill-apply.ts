@@ -22,6 +22,10 @@ import {
   decryptSensitiveUserFields,
   encryptSensitiveUserFields,
 } from '@/lib/security/field-crypto';
+import {
+  buildVirtualYearBaseline,
+  serializeBaseline,
+} from '@/lib/tax/virtual-bescheid';
 
 /** Pure merge: prefer filling empty profile fields; overwrite identity when extract is confident. */
 export function mergePriorElsterIntoProfile(
@@ -149,14 +153,54 @@ export async function applyPriorElsterProfileRefresh(opts: {
     };
   }
 
+  const baselinePayload = buildVirtualYearBaseline(
+    opts.fileName,
+    opts.content,
+    { fallbackYear: new Date().getFullYear() - 1 }
+  );
+  const baseline = serializeBaseline(baselinePayload);
+  const profileFieldMeta = JSON.stringify(baselinePayload.fieldMeta);
+
   await db.user.update({
     where: { id: opts.userId },
     data: {
       ...encryptSensitiveUserFields(merged.data),
       profileRefreshNotice: PROFILE_REFRESH_NOTICE_DE,
       profileRefreshedAt: new Date(),
+      profileFieldMeta,
     },
   });
+
+  // Virtueller Bescheid / Jahr-Baseline — REFERENCE only (upsert by user+year)
+  if (baselinePayload.detected) {
+    await db.virtualYearBaseline.upsert({
+      where: {
+        userId_year: { userId: opts.userId, year: baseline.year },
+      },
+      create: {
+        userId: opts.userId,
+        year: baseline.year,
+        sourceDocumentId: opts.documentId,
+        linesJson: baseline.linesJson,
+        pauschalenJson: baseline.pauschalenJson,
+        priorTotalsJson: baseline.priorTotalsJson,
+        stammdatenJson: baseline.stammdatenJson,
+        confidence: baseline.confidence,
+        needsReview: baseline.needsReview,
+        noticeDe: baseline.noticeDe,
+      },
+      update: {
+        sourceDocumentId: opts.documentId,
+        linesJson: baseline.linesJson,
+        pauschalenJson: baseline.pauschalenJson,
+        priorTotalsJson: baseline.priorTotalsJson,
+        stammdatenJson: baseline.stammdatenJson,
+        confidence: baseline.confidence,
+        needsReview: true,
+        noticeDe: baseline.noticeDe,
+      },
+    });
+  }
 
   return {
     applied: true,

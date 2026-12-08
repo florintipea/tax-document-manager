@@ -12,6 +12,7 @@ import { BillingOverviewWidget } from "@/components/dashboard/billing-overview-w
 import { HappyPathStrip } from "@/components/dashboard/happy-path-strip";
 import { TwoFactorNudge } from "@/components/dashboard/two-factor-nudge";
 import { FinancialOverview } from "@/components/dashboard/financial-overview";
+import { LiveTaxCockpitPanel } from "@/components/dashboard/live-tax-cockpit";
 import { ReceiptBreakdownCard } from "@/components/dashboard/receipt-breakdown-card";
 import { OptimizationTipsPanel } from "@/components/dashboard/optimization-tips";
 import { useFinanceOverview } from "@/components/dashboard/use-finance-overview";
@@ -20,6 +21,7 @@ import { useI18n } from "@/lib/i18n/provider";
 
 interface DashboardDocument {
   isTaxRelevant?: boolean;
+  taxRelevantStatus?: string;
 }
 
 export default function DashboardPage() {
@@ -48,7 +50,11 @@ export default function DashboardPage() {
           const documents: DashboardDocument[] = data.documents || [];
           setStats({
             documents: documents.length,
-            taxRelevant: documents.filter((d) => d.isTaxRelevant).length,
+            taxRelevant: documents.filter(
+              (d) =>
+                d.taxRelevantStatus === "relevant" ||
+                (d.taxRelevantStatus == null && d.isTaxRelevant)
+            ).length,
           });
         }
       } catch (error) {
@@ -90,6 +96,10 @@ export default function DashboardPage() {
               {t("dashboard.welcomeBack")}, {session?.user?.name || t("common.welcome")}!
             </h1>
             <p className="text-gray-600 dark:text-gray-400">{t("dashboard.welcomeHint")}</p>
+            <p className="mt-2 text-xs text-amber-800 dark:text-amber-200/90">
+              Hilfsmittel / unverbindliche Schätzung — keine Steuerberatung, kein
+              offizieller Bescheid, kein ELSTER-Auto-Submit.
+            </p>
           </div>
 
           <TwoFactorNudge enabled={twoFactorEnabled} />
@@ -98,6 +108,8 @@ export default function DashboardPage() {
           <div className="mb-8">
             <ReferralInviteCard />
           </div>
+
+          <LiveTaxCockpitPanel />
 
           <FinancialOverview
             overview={finance.overview}

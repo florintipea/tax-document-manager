@@ -16,6 +16,14 @@ import {
 import { db } from '@/lib/db/client';
 import { applyPriorElsterProfileRefresh } from '@/lib/tax/autofill-apply';
 import { protectPiiField, revealPiiField } from '@/lib/security/field-crypto';
+import {
+  decideTaxRelevance,
+  taxRelevancePersistFields,
+} from '@/lib/documents/tax-relevance';
+import {
+  healthReceiptLabels,
+  isHealthReceiptText,
+} from '@/lib/tax/health-receipt';
 
 type DbDocument = {
   id: string;
@@ -92,10 +100,54 @@ export async function analyzeAndUpdateDocument(
   extractedText = textForStore || '';
   const encryptedExtract = textForStore ? protectPiiField(textForStore) : null;
 
+  const hasExtractedAmount =
+    analysis.taxAmount != null &&
+    Number.isFinite(analysis.taxAmount) &&
+    Math.abs(analysis.taxAmount) > 0;
+
+  if (
+    isHealthReceiptText(
+      document.originalName || document.name,
+      textForStore,
+      analysis.category
+    )
+  ) {
+    const health = healthReceiptLabels();
+    analysis.taxCategory = health.taxCategory;
+    analysis.suggestions = [
+      health.categoryHintDe,
+      ...(analysis.suggestions || []),
+    ];
+  }
+
+  const relevance = decideTaxRelevance({
+    fileName: document.originalName || document.name,
+    content: textForStore,
+    category: analysis.category || analysis.taxCategory,
+    aiSaysRelevant: analysis.isTaxRelevant,
+    aiConfidence: analysis.confidence,
+    hasExtractedAmount,
+  });
+  const relevanceFields = taxRelevancePersistFields(relevance);
+  if (relevance.reasonDe) {
+    analysis.suggestions = [relevance.reasonDe, ...(analysis.suggestions || [])];
+  }
+  analysis.extractedData = {
+    ...(typeof analysis.extractedData === 'object' && analysis.extractedData
+      ? analysis.extractedData
+      : {}),
+    taxRelevance: relevance,
+  };
+
   const updated = await db.document.update({
     where: { id: document.id },
     data: {
-      isTaxRelevant: analysis.isTaxRelevant || false,
+      isTaxRelevant: relevanceFields.isTaxRelevant,
+      taxRelevantStatus: relevanceFields.taxRelevantStatus,
+      taxRelevantConfidence: relevanceFields.taxRelevantConfidence,
+      taxRelevantSource: relevanceFields.taxRelevantSource,
+      cockpitIncluded: relevanceFields.cockpitIncluded,
+      cockpitIncludedAt: relevanceFields.cockpitIncludedAt,
       taxAmount: analysis.taxAmount || null,
       taxCategory: analysis.taxCategory || null,
       categoryId,
@@ -123,6 +175,10 @@ export async function analyzeAndUpdateDocument(
       year: true,
       date: true,
       isTaxRelevant: true,
+      taxRelevantStatus: true,
+      taxRelevantConfidence: true,
+      taxRelevantSource: true,
+      cockpitIncluded: true,
       taxAmount: true,
       taxCategory: true,
       aiConfidence: true,
