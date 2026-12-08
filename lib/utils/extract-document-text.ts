@@ -9,6 +9,13 @@ import {
   rasterizePdfPagesForOcr,
   type PdfPageText,
 } from '@/lib/utils/pdf';
+import { preprocessImageForOcr } from '@/lib/utils/ocr-preprocess';
+import {
+  hasBescheidAmountLabels,
+  isLegalBoilerplatePageText,
+  isWeakPdfTextLayer,
+  normalizeOcrBescheidText,
+} from '@/lib/utils/ocr-text-normalize';
 
 /** Meaningful text threshold — whitespace-only / tiny extracts count as scan. */
 export const MIN_PDF_TEXT_CHARS = 40;
@@ -17,6 +24,8 @@ export function isNearEmptyPdfText(text: string | null | undefined): boolean {
   const compact = (text || '').replace(/\s+/g, '').replace(/[^\p{L}\p{N}]/gu, '');
   return compact.length < MIN_PDF_TEXT_CHARS;
 }
+
+export { isWeakPdfTextLayer, normalizeOcrBescheidText };
 
 export type ExtractMethod =
   | 'pdf'
@@ -232,27 +241,40 @@ function readZipEntry(buffer: Buffer, entry: ZipEntry): Buffer {
   throw new Error(`Unsupported ZIP compression ${entry.compression}`);
 }
 
-async function extractImageOcr(buffer: Buffer): Promise<string> {
+/** Max pages to preprocess+OCR from a scanned multi-page Bescheid PDF. */
+const PDF_SCAN_OCR_MAX_PAGES = Number(process.env.PDF_SCAN_OCR_MAX_PAGES || 12);
+
+type OcrRecognize = (buffer: Buffer) => Promise<string>;
+
+/**
+ * One tesseract worker for the whole PDF (9 pages) — preprocess each page first.
+ */
+async function withOcrWorker<T>(
+  fn: (recognize: OcrRecognize) => Promise<T>
+): Promise<T> {
   const { createWorker } = await import('tesseract.js');
   const worker = await createWorker('deu+eng', 1, {
-    // Keep footprint smaller on constrained hosts
     cachePath: process.env.TESS_CACHE_PATH || undefined,
   });
   try {
-    const result = await worker.recognize(buffer);
-    return (result.data.text || '').trim();
+    const recognize: OcrRecognize = async (buffer) => {
+      const { buffer: prepared } = await preprocessImageForOcr(buffer);
+      const result = await worker.recognize(prepared);
+      return normalizeOcrBescheidText((result.data.text || '').trim());
+    };
+    return await fn(recognize);
   } finally {
     await worker.terminate();
   }
 }
 
-/** Max embedded JPEGs to OCR from a scanned multi-page Bescheid PDF. */
-const PDF_SCAN_OCR_MAX_PAGES = Number(process.env.PDF_SCAN_OCR_MAX_PAGES || 8);
+async function extractImageOcr(buffer: Buffer): Promise<string> {
+  return withOcrWorker((recognize) => recognize(buffer));
+}
 
 /**
  * Best-effort: pull embedded JPEGs from a scanned PDF (DCTDecode / raw SOI).
- * Returns up to `maxCount` largest images — enough for multi-page Bescheide
- * without full page rasterization (heavy on Render Starter).
+ * Keeps **document order** (not size-sorted) so page 1–N stay aligned for merges.
  */
 export function extractEmbeddedJpegs(
   pdf: Buffer,
@@ -262,25 +284,54 @@ export function extractEmbeddedJpegs(
   const EOI = Buffer.from([0xff, 0xd9]);
   const found: Buffer[] = [];
   let searchFrom = 0;
-  while (searchFrom < pdf.length - 4) {
+  const cap = Math.max(1, Math.min(maxCount, 16));
+  while (searchFrom < pdf.length - 4 && found.length < cap) {
     const start = pdf.indexOf(SOI, searchFrom);
     if (start < 0) break;
     const end = pdf.indexOf(EOI, start + 3);
     if (end < 0) break;
     const slice = pdf.subarray(start, end + 2);
+    // Skip tiny icons/thumbnails; keep page-sized scans
     if (slice.length >= 8_000 && slice.length <= OCR_MAX_BYTES) {
       found.push(Buffer.from(slice));
     }
     searchFrom = end + 2;
   }
-  return found
-    .sort((a, b) => b.length - a.length)
-    .slice(0, Math.max(1, Math.min(maxCount, 12)));
+  return found;
 }
 
 /** @deprecated Prefer extractEmbeddedJpegs for multi-page scans */
 export function extractLargestEmbeddedJpeg(pdf: Buffer): Buffer | null {
-  return extractEmbeddedJpegs(pdf, 1)[0] ?? null;
+  const all = extractEmbeddedJpegs(pdf, 16);
+  if (!all.length) return null;
+  return all.reduce((a, b) => (a.length >= b.length ? a : b));
+}
+
+/** Average letters per page — used to decide JPEG OCR was too weak → raster retry. */
+function avgLettersPerPage(pages: PdfPageText[]): number {
+  if (!pages.length) return 0;
+  const letters = pages.reduce(
+    (n, p) => n + ((p.text.match(/\p{L}/gu) || []).length),
+    0
+  );
+  return letters / pages.length;
+}
+
+/**
+ * JPEG OCR can look “fine” on legal appendix pages alone while Festsetzung pages
+ * stay unreadable — then we must rasterize+re-OCR all pages.
+ */
+function jpegOcrInsufficientForBescheid(pages: PdfPageText[]): boolean {
+  if (!pages.length) return true;
+  if (avgLettersPerPage(pages) < 80) return true;
+  const merged = pages.map((p) => p.text).join('\n\n');
+  const legalOnly =
+    pages.every((p) => isLegalBoilerplatePageText(p.text)) ||
+    (isLegalBoilerplatePageText(merged) && !hasBescheidAmountLabels(merged));
+  // Multi-page scan with only legal text → other pages likely failed OCR
+  if (pages.length >= 2 && legalOnly) return true;
+  if (pages.length >= 3 && !hasBescheidAmountLabels(merged)) return true;
+  return false;
 }
 
 async function tryPdfScanOcr(
@@ -296,35 +347,57 @@ async function tryPdfScanOcr(
   try {
     const pages: PdfPageText[] = [];
     let pageCountHint = 0;
-
-    // 1) Embedded JPEGs (DCTDecode scans) — cheapest path
     const jpegs = extractEmbeddedJpegs(buffer);
-    if (jpegs.length) {
-      pageCountHint = jpegs.length;
-      let pageNum = 1;
-      for (const jpeg of jpegs) {
-        const pageText = await extractImageOcr(jpeg);
-        if (pageText.trim()) {
-          pages.push({ page: pageNum, text: pageText.trim() });
-        }
-        pageNum += 1;
-      }
-    }
 
-    // 2) No useful JPEG text → rasterize pages (FlateDecode / image-XObject scans)
-    if (pages.length === 0) {
-      const raster = await rasterizePdfPagesForOcr(buffer, {
-        maxPages: PDF_SCAN_OCR_MAX_PAGES,
-        scale: 1.15,
-      });
-      pageCountHint = Math.max(pageCountHint, raster.pageCount);
-      for (const p of raster.pages) {
-        const pageText = await extractImageOcr(p.image);
-        if (pageText.trim()) {
-          pages.push({ page: p.page, text: pageText.trim() });
+    await withOcrWorker(async (recognize) => {
+      // 1) Embedded JPEGs (DCTDecode scans) — cheapest path, document order
+      if (jpegs.length) {
+        pageCountHint = Math.max(pageCountHint, jpegs.length);
+        let pageNum = 1;
+        for (const jpeg of jpegs) {
+          const pageText = await recognize(jpeg);
+          if (pageText.trim()) {
+            pages.push({ page: pageNum, text: pageText.trim() });
+          }
+          pageNum += 1;
         }
       }
-    }
+
+      // 2) No / weak / legal-only JPEG text → rasterize ALL pages (Festsetzung often elsewhere)
+      const needRaster = jpegOcrInsufficientForBescheid(pages);
+      if (needRaster) {
+        const keepJpeg = [...pages];
+        pages.length = 0;
+        const raster = await rasterizePdfPagesForOcr(buffer, {
+          maxPages: PDF_SCAN_OCR_MAX_PAGES,
+          scale: Number(process.env.PDF_SCAN_OCR_SCALE || 1.45),
+        });
+        pageCountHint = Math.max(
+          pageCountHint,
+          raster.pageCount,
+          jpegs.length,
+          keepJpeg.length
+        );
+        for (const p of raster.pages) {
+          const pageText = await recognize(p.image);
+          if (pageText.trim()) {
+            pages.push({ page: p.page, text: pageText.trim() });
+          }
+        }
+        // If raster yielded less usable text, fall back to JPEG OCR result
+        const rasterMerged = pages.map((p) => p.text).join('\n\n');
+        const jpegMerged = keepJpeg.map((p) => p.text).join('\n\n');
+        const rasterBetter =
+          pages.length > keepJpeg.length ||
+          (hasBescheidAmountLabels(rasterMerged) &&
+            !hasBescheidAmountLabels(jpegMerged)) ||
+          rasterMerged.length > jpegMerged.length * 1.1;
+        if (!rasterBetter && keepJpeg.length) {
+          pages.length = 0;
+          pages.push(...keepJpeg);
+        }
+      }
+    });
 
     const text = pages.map((p) => p.text).join('\n\n').trim();
     if (!text) {
@@ -359,15 +432,21 @@ export async function extractDocumentText(
   if (mime === 'application/pdf') {
     try {
       const detailed = await extractPdfTextDetailed(buffer);
-      if (isNearEmptyPdfText(detailed.text)) {
-        // Scanned / empty text layer: OCR all pages (JPEG embed + raster fallback)
+      // Empty OR weak/junk text layer → full preprocess+OCR (aged Altpapier scans)
+      if (
+        isNearEmptyPdfText(detailed.text) ||
+        isWeakPdfTextLayer(detailed.text)
+      ) {
         return tryPdfScanOcr(buffer);
       }
       return {
-        text: detailed.text,
+        text: normalizeOcrBescheidText(detailed.text),
         method: 'pdf',
         note: 'ok',
-        pages: detailed.pages,
+        pages: detailed.pages?.map((p) => ({
+          ...p,
+          text: normalizeOcrBescheidText(p.text),
+        })),
         pageCount: detailed.pageCount,
         pagesProcessed: detailed.pagesProcessed,
         truncatedByPages: detailed.truncatedByPages,

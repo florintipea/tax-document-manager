@@ -5,6 +5,11 @@
 
 import { normalizeIdNr, emptyToNull } from '@/lib/tax/steuerprofil-fields';
 import { extractLabeledAmount } from '@/lib/tax/extract-euro';
+import {
+  hasBescheidAmountLabels,
+  isLegalBoilerplatePageText,
+  normalizeOcrBescheidText,
+} from '@/lib/utils/ocr-text-normalize';
 
 export const PROFILE_REFRESH_NOTICE_DE =
   'Steuerprofil aus Vorjahr-Bescheid (bitte prüfen)';
@@ -40,7 +45,7 @@ export interface PriorElsterProfileExtract {
 }
 
 export function looksLikePriorElster(fileName: string, content: string): boolean {
-  const t = `${fileName} ${content}`.toLowerCase();
+  const t = normalizeOcrBescheidText(`${fileName} ${content}`).toLowerCase();
   return /elster|einkommensteuererklärung|einkommensteuererklaerung|einkommensteuerbescheid|steuerbescheid|lohnsteuerbescheid|festsetzungsbescheid|feststellung|festsetzung|mein\s*elster|anlage\s*n|veranlagung|identifikationsnummer|idnr|steuerliche\s+identifikationsnummer|bescheid\s+für|\best[_\s.-]?20\d{2}\b|einkommensteuer|finanzamt|\bbescheid\b/.test(
     t
   );
@@ -50,7 +55,7 @@ export function inferBescheidSourceYear(
   fileName: string,
   content: string
 ): number | null {
-  const blob = `${fileName} ${content}`;
+  const blob = normalizeOcrBescheidText(`${fileName} ${content}`);
   const m =
     blob.match(
       /(?:Veranlagungszeitraum|Bescheid\s+für(?:\s+das)?\s+Jahr|Einkommensteuerbescheid\s+|Einkommensteuer\s+)(20\d{2})/i
@@ -62,13 +67,14 @@ export function inferBescheidSourceYear(
 
 function extractIdNr(text: string): string | null {
   const patterns = [
-    /(?:Identifikationsnummer|IdNr\.?|steuerliche\s+Identifikationsnummer)[:\s]*([0-9\s]{11,14})/i,
-    /\b(\d{2}\s?\d{3}\s?\d{3}\s?\d{3})\b/,
+    /(?:Identifikationsnummer|IdNr\.?|steuerliche\s+Identifikationsnummer)[:\s]*([0-9OIl|\s]{11,18})/i,
+    /\b([0-9OIl|]{2}\s?[0-9OIl|]{3}\s?[0-9OIl|]{3}\s?[0-9OIl|]{3})\b/,
   ];
   for (const re of patterns) {
     const m = text.match(re);
     if (!m?.[1]) continue;
-    const id = normalizeIdNr(m[1]);
+    const repaired = m[1].replace(/[Oo]/g, '0').replace(/[Il|]/g, '1');
+    const id = normalizeIdNr(repaired);
     if (id && id.length === 11) return id;
   }
   return null;
@@ -76,9 +82,14 @@ function extractIdNr(text: string): string | null {
 
 function extractSteuernummer(text: string): string | null {
   const m = text.match(
-    /(?:Steuernummer|StNr\.?)[:\s]*([0-9/\s-]{8,20})/i
+    /(?:Steuernummer|StNr\.?)[:\s]*([0-9OIl|/-\s]{8,22})/i
   );
-  return emptyToNull(m?.[1]?.replace(/\s+/g, ' '));
+  if (!m?.[1]) return null;
+  const repaired = m[1]
+    .replace(/[Oo]/g, '0')
+    .replace(/[Il|]/g, '1')
+    .replace(/\s+/g, ' ');
+  return emptyToNull(repaired);
 }
 
 function extractName(text: string): { vorname?: string; nachname?: string } {
@@ -132,7 +143,8 @@ export function extractPriorElsterProfile(
   fileName: string,
   content?: string
 ): PriorElsterProfileExtract {
-  const text = `${fileName}\n${content || ''}`;
+  // Normalize OCR digit/letter confusions before field heuristics
+  const text = normalizeOcrBescheidText(`${fileName}\n${content || ''}`);
   const detected = looksLikePriorElster(fileName, content || '');
   if (!detected) {
     return {
@@ -261,6 +273,29 @@ export function extractPriorElsterProfile(
 
   const hitCount = fieldsUpdated.length;
   const confidence = Math.min(0.9, 0.35 + hitCount * 0.06);
+  const legalOnly =
+    isLegalBoilerplatePageText(text) && !hasBescheidAmountLabels(text);
+  const amountFieldCount = [
+    employmentIncome,
+    summeEinkuenfte,
+    taxWithheld,
+    festgesetzteEinkommensteuer,
+    vorauszahlungen,
+  ].filter((v) => v != null).length;
+
+  let notesDe: string;
+  if (hitCount > 0) {
+    notesDe = `${PROFILE_REFRESH_NOTICE_DE}. Extrahierte Felder: ${fieldsUpdated.join(', ')}. Unverbindlich.`;
+  } else if (legalOnly) {
+    notesDe =
+      'Rechtliche Hinweis-Seite erkannt (Zahlung/Datenschutz/Grundlagenbescheid) — hier stehen meist keine Beträge. Einkünfte, festgesetzte Steuer und Vorauszahlungen stehen typischerweise auf anderen Seiten; alle Seiten müssen OCR-gelesen werden.';
+  } else if (!hasBescheidAmountLabels(text) && amountFieldCount === 0) {
+    notesDe =
+      'Bescheid erkannt, aber keine Festsetzung-/Einkünfte-Zeilen in diesem Text. Bitte prüfen, ob alle Seiten (nicht nur die rechtlichen Anhänge) gelesen wurden.';
+  } else {
+    notesDe =
+      'Frühere Erklärung erkannt, aber kaum Felder lesbar — bitte manuell prüfen.';
+  }
 
   return {
     detected: true,
@@ -287,9 +322,6 @@ export function extractPriorElsterProfile(
     hasRentalIncome,
     hasCapitalIncome,
     fieldsUpdated,
-    notesDe:
-      hitCount > 0
-        ? `${PROFILE_REFRESH_NOTICE_DE}. Extrahierte Felder: ${fieldsUpdated.join(', ')}. Unverbindlich.`
-        : 'Frühere Erklärung erkannt, aber kaum Felder lesbar — bitte manuell prüfen.',
+    notesDe,
   };
 }

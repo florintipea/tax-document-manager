@@ -14,6 +14,10 @@ import {
   extractPriorElsterProfile,
   type PriorElsterProfileExtract,
 } from '@/lib/tax/prior-elster-extract';
+import {
+  hasBescheidAmountLabels,
+  isLegalBoilerplatePageText,
+} from '@/lib/utils/ocr-text-normalize';
 
 const TOTALISH_KEYS = new Set([
   'employmentIncome',
@@ -190,9 +194,40 @@ export function extractPriorElsterAcrossPages(
   if (merged.sourceYear != null) fieldsUpdated.push('sourceYear');
 
   merged.fieldsUpdated = fieldsUpdated;
-  merged.notesDe = merged.detected
-    ? `Seitenweise Extraktion (${pageExtracts.length} Seiten mit Text) zusammengeführt. Unverbindlich — bitte prüfen.`
-    : 'Kein Vorjahr-Bescheid erkannt.';
+
+  const amountHits = [
+    merged.employmentIncome,
+    merged.summeEinkuenfte,
+    merged.taxWithheld,
+    merged.festgesetzteEinkommensteuer,
+    merged.vorauszahlungen,
+  ].filter((v) => v != null).length;
+  const legalPageCount = pages.filter((p) =>
+    isLegalBoilerplatePageText(p.text)
+  ).length;
+  const mergedText = fullText || pages.map((p) => p.text).join('\n\n');
+  const missingAmounts =
+    merged.detected &&
+    amountHits === 0 &&
+    !hasBescheidAmountLabels(mergedText);
+
+  if (!merged.detected) {
+    merged.notesDe = 'Kein Vorjahr-Bescheid erkannt.';
+  } else if (missingAmounts && legalPageCount > 0) {
+    merged.notesDe = `Seitenweise Extraktion (${pageExtracts.length} Seiten mit Text). ${legalPageCount} rechtliche Hinweis-Seite(n) ohne Beträge — Einkünfte/festgesetzte Steuer/Vorauszahlungen stehen typischerweise auf anderen Seiten. Unverbindlich — bitte prüfen.`;
+  } else {
+    merged.notesDe = `Seitenweise Extraktion (${pageExtracts.length} Seiten mit Text) zusammengeführt. Unverbindlich — bitte prüfen.`;
+  }
+
+  // Confidence: do not let legal-only appendix pages alone look like a failed extract
+  if (missingAmounts && pageExtracts.length >= 2) {
+    merged.confidence = Math.min(merged.confidence, 0.4);
+  } else {
+    merged.confidence = Math.min(
+      0.9,
+      Math.max(merged.confidence, 0.35 + fieldsUpdated.length * 0.06)
+    );
+  }
 
   return {
     ...merged,

@@ -13,6 +13,10 @@ import {
   type VirtualYearBaselinePayload,
 } from '@/lib/tax/virtual-bescheid';
 import { extractPriorElsterAcrossPages } from '@/lib/tax/merge-page-extracts';
+import {
+  hasBescheidAmountLabels,
+  isLegalBoilerplatePageText,
+} from '@/lib/utils/ocr-text-normalize';
 
 export const BESCHEID_IMPORT_PROMPT_DE =
   'Daten aus Vorjahr-Bescheid übernehmen?';
@@ -136,6 +140,21 @@ export function buildBescheidImportPreview(
         }.`
       : '';
 
+  const amountFields = fields.filter((f) => f.kind === 'betrag');
+  const pageTexts = pages.map((p) => p.text);
+  const legalPages = pageTexts.filter((t) => isLegalBoilerplatePageText(t)).length;
+  const allText = content || pageTexts.join('\n\n');
+  let extractionNoteDe = opts?.extractionNoteDe ?? null;
+  if (
+    baseline.detected &&
+    amountFields.length === 0 &&
+    (legalPages > 0 || isLegalBoilerplatePageText(allText)) &&
+    !hasBescheidAmountLabels(allText)
+  ) {
+    extractionNoteDe =
+      'Diese Scan-Seite(n) sind oft nur rechtliche Hinweise (Zahlung/Datenschutz). Beträge wie Einkünfte, festgesetzte Steuer und Vorauszahlungen stehen auf anderen der 9 Seiten — OCR muss alle Seiten lesen. Hilfsmittel, bitte prüfen.';
+  }
+
   return {
     detected: baseline.detected,
     documentId: opts?.documentId,
@@ -156,7 +175,7 @@ export function buildBescheidImportPreview(
     })),
     profileExtract: pe,
     baseline,
-    extractionNoteDe: opts?.extractionNoteDe ?? null,
+    extractionNoteDe,
     pageCount: pageCount ?? null,
     pagesProcessed: pagesProcessed ?? null,
   };

@@ -145,10 +145,10 @@ export async function rasterizePdfPagesForOcr(
 ): Promise<{ pages: PdfPageRaster[]; pageCount: number }> {
   ensurePdfWorker();
   const maxPages = Math.min(
-    Math.max(1, options.maxPages ?? 8),
+    Math.max(1, options.maxPages ?? 12),
     HARD_PAGE_CAP
   );
-  const scale = options.scale ?? 1.15;
+  const scale = options.scale ?? 1.45;
   const parser = new PDFParse({ data: buffer });
   try {
     const shot = await parser.getScreenshot({

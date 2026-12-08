@@ -66,3 +66,8 @@ next-env.d.ts
 /logs/
 /jarvis-review/
 /liviu-jarvis/
+
+# tesseract.js language cache + OCR prep scratch
+.tess-cache/
+fixtures/ocr/prep-*.png
+fixtures/ocr/synthetic-*.jpg

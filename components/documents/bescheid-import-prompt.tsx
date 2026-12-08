@@ -133,7 +133,9 @@ export function BescheidImportPrompt({ preview, onApplied, onDismiss }: Props) {
             </div>
           ) : (
             <p className="mt-3 text-sm text-amber-800 dark:text-amber-200">
-              Kaum Felder lesbar — PDF prüfen (Textschicht?) oder Scan mit OCR.
+              {preview.extractionNoteDe?.includes('rechtliche')
+                ? preview.extractionNoteDe
+                : 'Kaum Felder lesbar — oft nur Hinweis-Seiten ohne Beträge. Alle Seiten (Einkünfte/festgesetzte Steuer) müssen OCR-gelesen werden; sonst Textschicht/Scan prüfen.'}
             </p>
           )}
 

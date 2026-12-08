@@ -93,7 +93,7 @@ describe('scan / empty PDF UX', () => {
 });
 
 describe('multi-page scan jpeg extraction', () => {
-  it('returns multiple embedded JPEGs sorted by size', () => {
+  it('returns multiple embedded JPEGs in document order', () => {
     // Minimal fake JPEG markers (not valid images — only for finder unit test)
     const soi = Buffer.from([0xff, 0xd8, 0xff, 0xe0]);
     const eoi = Buffer.from([0xff, 0xd9]);
@@ -107,6 +107,6 @@ describe('multi-page scan jpeg extraction', () => {
     ]);
     const jpegs = extractEmbeddedJpegs(pdfish, 2);
     expect(jpegs.length).toBe(2);
-    expect(jpegs[0].length).toBeGreaterThan(jpegs[1].length);
+    expect(jpegs[0].length).toBeLessThan(jpegs[1].length);
   });
 });

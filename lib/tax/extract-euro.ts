@@ -1,7 +1,18 @@
 /** Shared EUR amount parsing for DE Beleg heuristics (unverbindlich). */
 
 export function parseGermanAmount(raw: string): number | null {
-  const cleaned = raw.replace(/\s/g, '');
+  // OCR lookalikes inside amounts (48O00,OO / 5.2OO,OO)
+  const repaired = raw
+    .replace(/[Oo]/g, '0')
+    .replace(/[Il|]/g, '1')
+    .replace(/[Ss]/g, (ch, offset, str) => {
+      // Only treat S as 5 when surrounded by digits/separators
+      const prev = str[offset - 1] || '';
+      const next = str[offset + 1] || '';
+      if (/[\d.,]/.test(prev) || /[\d.,]/.test(next)) return '5';
+      return ch;
+    });
+  const cleaned = repaired.replace(/\s/g, '');
   const normalized = cleaned.includes(',')
     ? cleaned.replace(/\./g, '').replace(',', '.')
     : cleaned;
@@ -14,9 +25,11 @@ export function parseGermanAmount(raw: string): number | null {
   return Math.round(n * 100) / 100;
 }
 
-/** Prefer decimals; whole euros allowed as fallback (not years). */
-const AMOUNT_DEC = '(\\d{1,3}(?:[.\\s]\\d{3})*,\\d{2}|\\d+[.,]\\d{2})';
-const AMOUNT_INT = '(\\d{2,7})';
+/** Prefer decimals; whole euros allowed as fallback (not years).
+ * Digit class includes common OCR lookalikes (O/l) — repaired in parseGermanAmount. */
+const D = '[0-9OIl|]';
+const AMOUNT_DEC = `((?:${D}{1,3}(?:[.\\s]${D}{3})*|${D}+)[,.]${D}{2})`;
+const AMOUNT_INT = `(${D}{2,7})`;
 
 export function extractEuroAmounts(text: string): number[] {
   const amounts: number[] = [];
@@ -35,13 +48,16 @@ export function extractEuroAmounts(text: string): number[] {
   return amounts;
 }
 
+/** Gap between label and amount — must NOT swallow OCR digit lookalikes (O/l/I). */
+const LABEL_GAP = '[^0-9OIl|€E]{0,120}';
+
 function matchLabeled(
   text: string,
   labelSource: string,
   amountToken: string
 ): number | null {
   const after = new RegExp(
-    `(?:${labelSource})[^0-9]{0,120}(?:€|EUR|Euro)?\\s*${amountToken}`,
+    `(?:${labelSource})${LABEL_GAP}(?:€|EUR|Euro)?\\s*${amountToken}`,
     'i'
   );
   const mAfter = text.match(after);

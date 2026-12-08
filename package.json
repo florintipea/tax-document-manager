@@ -84,6 +84,7 @@
     "react-hot-toast": "^2.6.0",
     "recharts": "^3.4.1",
     "server-only": "^0.0.1",
+    "sharp": "^0.34.5",
     "stripe": "^17.7.0",
     "tailwind-merge": "^3.4.0",
     "tesseract.js": "^6.0.1",
