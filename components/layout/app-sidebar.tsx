@@ -25,6 +25,7 @@ import {
   Eye,
   ChevronLeft,
   ChevronRight,
+  Gauge,
 } from "lucide-react";
 import { useState, useEffect, useCallback, type ComponentType } from "react";
 import { cn } from "@/lib/utils/cn";
@@ -117,6 +118,13 @@ export function AppSidebar() {
       icon: LayoutDashboard,
     },
     {
+      href: "/dashboard#steuer-cockpit",
+      label: "Steuer-Cockpit",
+      icon: Gauge,
+      highlight: true,
+      highlightLabel: "Steuer-Cockpit",
+    },
+    {
       href: "/documents",
       label: tr("common.documents", "Dokumente"),
       icon: FileText,
@@ -178,10 +186,11 @@ export function AppSidebar() {
   ];
 
   const isActive = (href: string) => {
-    if (href === "/admin") {
+    const pathOnly = href.split("#")[0] || href;
+    if (pathOnly === "/admin") {
       return pathname === "/admin";
     }
-    return pathname === href || pathname?.startsWith(href + "/");
+    return pathname === pathOnly || pathname?.startsWith(pathOnly + "/");
   };
 
   const linkClass = (href: string, accent?: boolean) =>

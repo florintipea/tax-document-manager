@@ -102,14 +102,15 @@ export default function DashboardPage() {
             </p>
           </div>
 
+          {/* Steuer-Cockpit first — hard to miss after login (not below Referral/Happy-Path). */}
+          <LiveTaxCockpitPanel />
+
           <TwoFactorNudge enabled={twoFactorEnabled} />
           <HappyPathStrip />
 
           <div className="mb-8">
             <ReferralInviteCard />
           </div>
-
-          <LiveTaxCockpitPanel />
 
           <FinancialOverview
             overview={finance.overview}

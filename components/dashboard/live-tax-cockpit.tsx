@@ -26,6 +26,11 @@ function eur(n: number | null | undefined) {
 
 export function LiveTaxCockpitPanel() {
   const { t } = useI18n();
+  /** Prefer translation; never show raw key if locale file lags behind. */
+  const tr = (key: string, fallback: string) => {
+    const value = t(key);
+    return !value || value === key ? fallback : value;
+  };
   const year = new Date().getFullYear();
   const [cockpit, setCockpit] = useState<LiveTaxCockpit | null>(null);
   const [loading, setLoading] = useState(true);
@@ -70,20 +75,29 @@ export function LiveTaxCockpitPanel() {
   const refund = story?.refundOrOwedOrientation;
   const refundLabel =
     refund == null
-      ? t('dashboard.cockpit.refundUnknown')
+      ? tr('dashboard.cockpit.refundUnknown', 'Differenz')
       : refund >= 0
-        ? t('dashboard.cockpit.refundHint')
-        : t('dashboard.cockpit.nachzahlungHint');
+        ? tr('dashboard.cockpit.refundHint', 'Erstattung-Orientierung')
+        : tr('dashboard.cockpit.nachzahlungHint', 'Nachzahlung-Orientierung');
 
   return (
-    <section className="mb-8 rounded-lg border border-amber-200/80 bg-white p-6 shadow dark:border-amber-900/40 dark:bg-gray-800">
+    <section
+      id="steuer-cockpit"
+      className="mb-8 scroll-mt-24 rounded-xl border-2 border-amber-400 bg-gradient-to-br from-amber-50 via-white to-white p-6 shadow-md dark:border-amber-500/70 dark:from-amber-950/40 dark:via-gray-800 dark:to-gray-800"
+    >
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
-            {t('dashboard.cockpit.title')}
+          <div className="mb-2 inline-flex items-center gap-2 rounded-md bg-amber-500 px-2.5 py-1 text-xs font-bold uppercase tracking-wide text-white">
+            Steuer-Cockpit
+          </div>
+          <h2 className="text-2xl font-bold text-gray-900 dark:text-white">
+            {tr('dashboard.cockpit.title', 'Steuer-Cockpit (unverbindlich)')}
           </h2>
-          <p className="mt-1 max-w-2xl text-sm text-gray-600 dark:text-gray-400">
-            {t('dashboard.cockpit.subtitle')}
+          <p className="mt-1 max-w-2xl text-sm text-gray-700 dark:text-gray-300">
+            {tr(
+              'dashboard.cockpit.subtitle',
+              'Aus Steuerprofil, bestätigten Belegen und Rechner-Entwurf — Hilfsmittel / unverbindliche Schätzung. Keine Steuerberatung, kein offizieller Bescheid, kein ELSTER-Auto-Submit.'
+            )}
           </p>
         </div>
         <Button
@@ -94,21 +108,28 @@ export function LiveTaxCockpitPanel() {
           disabled={loading}
         >
           <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-          {t('dashboard.cockpit.refresh')}
+          {tr('dashboard.cockpit.refresh', 'Aktualisieren')}
         </Button>
       </div>
 
       {loading && !cockpit ? (
-        <Loading variant="spinner" size="sm" text={t('dashboard.cockpit.loading')} />
+        <Loading
+          variant="spinner"
+          size="sm"
+          text={tr('dashboard.cockpit.loading', 'Lade Vorschau…')}
+        />
       ) : error ? (
         <p className="text-sm text-red-600 dark:text-red-400">
-          {t('dashboard.cockpit.loadError')}
+          {tr('dashboard.cockpit.loadError', 'Cockpit konnte nicht geladen werden.')}
         </p>
       ) : cockpit ? (
         <>
-          <div className="mb-4 flex items-start gap-2 rounded-md border border-amber-100 bg-amber-50/80 p-3 text-xs text-amber-950 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-100">
+          <div className="mb-4 flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-100">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{cockpit.disclaimerDe}</span>
+            <span>
+              {cockpit.disclaimerDe ||
+                'Hilfsmittel / unverbindliche Schätzung — keine Steuerberatung, kein offizieller Bescheid, kein ELSTER-Auto-Submit.'}
+            </span>
           </div>
 
           {/* One composition: Einkommen → Steuerlast → gezahlt → Differenz → Beleg-Minderung */}
