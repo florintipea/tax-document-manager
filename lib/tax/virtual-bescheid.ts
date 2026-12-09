@@ -47,6 +47,9 @@ export interface VirtualBescheidPriorTotals {
   spouseIncome?: number | null;
   foreignEmploymentIncome?: number | null;
   foreignWithholdingTax?: number | null;
+  zuVersteuerndesEinkommen?: number | null;
+  verspaetungszuschlag?: number | null;
+  nachzahlungszinsen?: number | null;
 }
 
 export interface ProfileFieldMetaEntry {
@@ -176,9 +179,22 @@ export function buildVirtualYearBaseline(
     profileExtract.erstattungOderNachzahlung ??
     extractLabeledAmount(
       text,
-      /Nachzahlung|verbleibende\s+Steuer|Abschlusszahlung|Erstattung|Steuererstattung|Guthaben/
+      /noch\s+zu\s+zahlen|mithin\s+sind\s+zu\s+wenig\s+entrichtet/
+    ) ??
+    extractLabeledAmount(
+      text,
+      /Nachzahlung|Abschlusszahlung|verbleibende\s+Steuer|Erstattung|Steuererstattung|Guthaben/
     ) ??
     null;
+  const zuVersteuerndesEinkommen =
+    profileExtract.zuVersteuerndesEinkommen ??
+    extractLabeledAmount(
+      text,
+      /zu\s+versteuerndes\s+Einkommen|maßgebender\s+Betrag/
+    ) ??
+    null;
+  const verspaetungszuschlag = profileExtract.verspaetungszuschlag ?? null;
+  const nachzahlungszinsen = profileExtract.nachzahlungszinsen ?? null;
 
   const lines: VirtualBescheidLine[] = [
     line('brutto_arbeitslohn', 'Bruttoarbeitslohn (Referenz)', brutto, brutto != null ? 0.7 : 0.3),
@@ -216,9 +232,27 @@ export function buildVirtualYearBaseline(
     ),
     line(
       'erstattung_nachzahlung',
-      'Erstattung / Nachzahlung (Referenz)',
+      'Noch zu zahlen / Nachzahlung (Referenz)',
       erstattungOderNachzahlung,
       erstattungOderNachzahlung != null ? 0.55 : 0.25
+    ),
+    line(
+      'zu_versteuerndes_einkommen',
+      'Zu versteuerndes Einkommen (Referenz)',
+      zuVersteuerndesEinkommen,
+      zuVersteuerndesEinkommen != null ? 0.6 : 0.25
+    ),
+    line(
+      'verspaetungszuschlag',
+      'Verspätungszuschlag (Referenz)',
+      verspaetungszuschlag,
+      verspaetungszuschlag != null ? 0.55 : 0.25
+    ),
+    line(
+      'nachzahlungszinsen',
+      'Nachzahlungszinsen (Referenz)',
+      nachzahlungszinsen,
+      nachzahlungszinsen != null ? 0.55 : 0.25
     ),
     line(
       'foreign_employment',
@@ -228,7 +262,7 @@ export function buildVirtualYearBaseline(
     ),
     line(
       'foreign_withholding',
-      'Quellensteuer Ausland (Referenz)',
+      'Abzugsteuer Schweiz / Quellensteuer (Referenz)',
       foreignWithholdingTax,
       foreignWithholdingTax != null ? 0.5 : 0.25
     ),
@@ -261,6 +295,9 @@ export function buildVirtualYearBaseline(
     spouseIncome,
     foreignEmploymentIncome,
     foreignWithholdingTax,
+    zuVersteuerndesEinkommen,
+    verspaetungszuschlag,
+    nachzahlungszinsen,
   };
 
   const stammdaten: Record<string, unknown> = {};

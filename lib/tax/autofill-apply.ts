@@ -515,7 +515,31 @@ export async function applyPriorElsterProfileRefresh(opts: {
       kind: 'tax_payment',
       category: 'quellensteuer',
       amount: extracted.foreignWithholdingTax,
-      label: `Quellensteuer Ausland — ${opts.fileName}`,
+      label: `Abzugsteuer Schweiz / Quellensteuer — ${opts.fileName}`,
+    },
+    {
+      kind: 'income',
+      category: 'zvE',
+      amount: extracted.zuVersteuerndesEinkommen,
+      label: `Zu versteuerndes Einkommen — ${opts.fileName}`,
+    },
+    {
+      kind: 'tax_payment',
+      category: 'verspaetungszuschlag',
+      amount: extracted.verspaetungszuschlag,
+      label: `Verspätungszuschlag — ${opts.fileName}`,
+    },
+    {
+      kind: 'tax_payment',
+      category: 'nachzahlungszinsen',
+      amount: extracted.nachzahlungszinsen,
+      label: `Nachzahlungszinsen — ${opts.fileName}`,
+    },
+    {
+      kind: 'tax_payment',
+      category: 'nachzahlung',
+      amount: extracted.erstattungOderNachzahlung,
+      label: `Noch zu zahlen / Nachzahlung — ${opts.fileName}`,
     },
   ];
   for (const h of lineHints) {

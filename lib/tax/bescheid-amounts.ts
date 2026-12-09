@@ -28,7 +28,10 @@ export type BescheidAmountKey =
   | 'spouseIncome'
   | 'foreignEmploymentIncome'
   | 'foreignWithholdingTax'
-  | 'erstattungOderNachzahlung';
+  | 'erstattungOderNachzahlung'
+  | 'zuVersteuerndesEinkommen'
+  | 'verspaetungszuschlag'
+  | 'nachzahlungszinsen';
 
 export interface BescheidAmountField {
   key: BescheidAmountKey;
@@ -61,8 +64,11 @@ const LABELS: Record<BescheidAmountKey, string> = {
   sparerpauschbetrag: 'Sparerpauschbetrag',
   spouseIncome: 'Einkünfte Ehegatte',
   foreignEmploymentIncome: 'Ausländischer Arbeitslohn',
-  foreignWithholdingTax: 'Quellensteuer Ausland',
-  erstattungOderNachzahlung: 'Erstattung / Nachzahlung',
+  foreignWithholdingTax: 'Abzugsteuer Schweiz / Quellensteuer',
+  erstattungOderNachzahlung: 'Noch zu zahlen / Nachzahlung',
+  zuVersteuerndesEinkommen: 'Zu versteuerndes Einkommen',
+  verspaetungszuschlag: 'Verspätungszuschlag',
+  nachzahlungszinsen: 'Nachzahlungszinsen',
 };
 
 export function buildBescheidAmountBreakdown(
@@ -105,12 +111,18 @@ export function buildBescheidAmountBreakdown(
     extractLabeledAmount(text, /Sonderausgaben/) ??
     null;
   const nachzahlung =
+    extractLabeledAmount(text, /noch\s+zu\s+zahlen/) ??
+    extractLabeledAmount(text, /mithin\s+sind\s+zu\s+wenig\s+entrichtet/) ??
     extractLabeledAmount(
       text,
-      /Nachzahlung|verbleibende\s+Steuer|Abschlusszahlung/
-    ) ?? null;
+      /Nachzahlung|Abschlusszahlung|verbleibende\s+Steuer/
+    ) ??
+    null;
   const erstattung =
-    extractLabeledAmount(text, /Erstattung|Steuererstattung|Guthaben/) ?? null;
+    extractLabeledAmount(
+      text,
+      /mithin\s+sind\s+zu\s+viel\s+entrichtet|Erstattung|Steuererstattung|Guthaben/
+    ) ?? null;
 
   const fields: BescheidAmountField[] = [
     {
@@ -212,8 +224,26 @@ export function buildBescheidAmountBreakdown(
     {
       key: 'erstattungOderNachzahlung',
       labelDe: LABELS.erstattungOderNachzahlung,
-      value: pe.erstattungOderNachzahlung ?? erstattung ?? nachzahlung,
+      value: pe.erstattungOderNachzahlung ?? nachzahlung ?? erstattung,
       kind: 'unknown',
+    },
+    {
+      key: 'zuVersteuerndesEinkommen',
+      labelDe: LABELS.zuVersteuerndesEinkommen,
+      value: pe.zuVersteuerndesEinkommen ?? null,
+      kind: 'income',
+    },
+    {
+      key: 'verspaetungszuschlag',
+      labelDe: LABELS.verspaetungszuschlag,
+      value: pe.verspaetungszuschlag ?? null,
+      kind: 'tax_payment',
+    },
+    {
+      key: 'nachzahlungszinsen',
+      labelDe: LABELS.nachzahlungszinsen,
+      value: pe.nachzahlungszinsen ?? null,
+      kind: 'tax_payment',
     },
   ];
 

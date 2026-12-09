@@ -12,6 +12,7 @@ import { DragDrop } from '@/components/ui/drag-drop';
 import { uploadLimits } from '@/lib/utils/upload-limits';
 import type { BatchAutofillResult } from '@/lib/tax/batch-autofill';
 import { BescheidImportPrompt } from '@/components/documents/bescheid-import-prompt';
+import { MusterbescheidStructure } from '@/components/tax/musterbescheid-structure';
 import {
   fetchWithTimeout,
   pollDocumentAnalysis,
@@ -244,6 +245,8 @@ export function PriorElsterUploadPanel({
           </p>
         </div>
       </div>
+
+      {!compact && <MusterbescheidStructure compact />}
 
       {!compact && (
         <DragDrop

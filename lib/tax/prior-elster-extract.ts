@@ -5,7 +5,10 @@
  */
 
 import { normalizeIdNr, emptyToNull } from '@/lib/tax/steuerprofil-fields';
-import { extractLabeledAmount } from '@/lib/tax/extract-euro';
+import {
+  extractLabeledAmount,
+  extractLabeledAmounts,
+} from '@/lib/tax/extract-euro';
 import {
   hasBescheidAmountLabels,
   isLegalBoilerplatePageText,
@@ -53,6 +56,12 @@ export interface PriorElsterProfileExtract {
   kinderzuschlag?: number | null;
   sparerpauschbetrag?: number | null;
   erstattungOderNachzahlung?: number | null;
+  /** zu versteuerndes Einkommen / ESt-Tarif maßgebender Betrag */
+  zuVersteuerndesEinkommen?: number | null;
+  /** Verspätungszuschlag (§ 152 AO) */
+  verspaetungszuschlag?: number | null;
+  /** Nachzahlungszinsen / festzusetzende Zinsen */
+  nachzahlungszinsen?: number | null;
   /** Partner / Ehegatte (Zusammenveranlagung) */
   partnerVorname?: string | null;
   partnerNachname?: string | null;
@@ -140,7 +149,7 @@ export function inferBescheidSourceYear(
   const blob = normalizeOcrBescheidText(`${fileName} ${content}`);
   const m =
     blob.match(
-      /(?:Veranlagungszeitraum|Bescheid\s+für(?:\s+das)?\s+Jahr|Einkommensteuerbescheid\s+|Einkommensteuer\s+)(20\d{2})/i
+      /(?:Veranlagungszeitraum|Bescheid\s+für(?:\s+das)?(?:\s+Jahr)?\s*|Einkommensteuerbescheid\s+|Einkommensteuer\s+)(20\d{2})/i
     ) || blob.match(/\b(20[1-2]\d)\b/);
   if (!m?.[1]) return null;
   const y = parseInt(m[1], 10);
@@ -336,7 +345,7 @@ function detectGrenzgaenger(text: string): {
   dbaMethodHint: 'freistellung' | 'anrechnung' | 'unbekannt' | null;
 } {
   const gg =
-    /Grenzg[aä]nger|Grenzgaenger|Doppelbesteuerungsabkommen|\bDBA\b|Schweiz|Schweizer|Quellensteuer\s+(?:Schweiz|CH)|Ans[aä]ssigkeit\s+Schweiz|Arbeitnehmer\s+in\s+der\s+Schweiz|Lohnausweis/i.test(
+    /Grenzg[aä]nger|Grenzgaenger|Doppelbesteuerungsabkommen|\bDBA\b|Schweiz|Schweizer|Abzugsteuer\s+Schweiz|Quellensteuer\s+(?:Schweiz|CH)|Ans[aä]ssigkeit\s+Schweiz|Arbeitnehmer\s+in\s+der\s+Schweiz|Lohnausweis/i.test(
       text
     );
   if (!gg) {
@@ -389,14 +398,19 @@ export function extractPriorElsterProfile(
   );
 
   let numberOfChildren: number | null = null;
-  const kids = text.match(
-    /(?:Anzahl\s+der\s+Kinder|Anzahl\s+Kinder|Kinderfreibetr[aä]ge?|Kindergeld|Kinder)[:\s]*(\d{1,2})/i
-  );
+  const kids =
+    text.match(
+      /(?:Anzahl\s+der\s+Kinder|Anzahl\s+Kinder|Kinderfreibetr[aä]ge?|Kindergeld|Kinder)[:\s]*(\d{1,2})/i
+    ) ||
+    text.match(
+      /Freibetr[aä]gen?\s+für\s+(\d{1,2})\s*Kind(?:er)?/i
+    ) ||
+    text.match(/für\s+(\d{1,2})\s*Kind(?:er)?/i);
   if (kids?.[1]) numberOfChildren = Math.min(20, parseInt(kids[1], 10));
 
   let deFilingMode: 'einzel' | 'zusammen' | null = null;
   if (
-    /Zusammenveranlagung|zusammen\s+veranlagt|Ehegatten|gemeinsame\s+Veranlagung/i.test(
+    /Zusammenveranlagung|zusammen\s+veranlagt|Ehegatten|gemeinsame\s+Veranlagung|Splittingtarif|Ehemann|Ehefrau/i.test(
       text
     )
   ) {
@@ -405,20 +419,25 @@ export function extractPriorElsterProfile(
     deFilingMode = 'einzel';
   }
 
-  const employmentIncome =
-    extractLabeledAmount(
-      text,
-      /Bruttoarbeitslohn|Einkünfte\s+aus\s+nichtselbständiger\s+Arbeit|Arbeitslohn/
-    ) || null;
+  // Ehemann / Ehefrau columns after Bruttoarbeitslohn (Finanzamt table layout)
+  const bruttoCols = extractLabeledAmounts(
+    text,
+    /Bruttoarbeitslohn|Einkünfte\s+aus\s+nichtselbständiger\s+Arbeit|Arbeitslohn/,
+    3
+  );
+  const employmentIncome = bruttoCols[0] ?? null;
+  const summeCols = extractLabeledAmounts(
+    text,
+    /Summe\s+der\s+Einkünfte|Gesamtbetrag\s+der\s+Einkünfte/,
+    3
+  );
+  // Prefer insgesamt (3rd col) when present, else first labeled amount
   const summeEinkuenfte =
-    extractLabeledAmount(
-      text,
-      /Summe\s+der\s+Einkünfte|Gesamtbetrag\s+der\s+Einkünfte/
-    ) || null;
+    (summeCols.length >= 3 ? summeCols[2] : summeCols[0]) ?? null;
   const taxWithheld =
     extractLabeledAmount(
       text,
-      /Lohnsteuer|einbehaltene\s+Lohnsteuer|anrechenbare\s+Lohnsteuer/
+      /Steuerabzug\s+vom\s+Lohn|ab\s+Steuerabzug\s+vom\s+Lohn|Lohnsteuer|einbehaltene\s+Lohnsteuer|anrechenbare\s+Lohnsteuer/
     ) || null;
   const kirchensteuer =
     extractLabeledAmount(
@@ -433,12 +452,12 @@ export function extractPriorElsterProfile(
   const festgesetzteEinkommensteuer =
     extractLabeledAmount(
       text,
-      /festgesetzte\s+Einkommensteuer|Einkommensteuer\s+festgesetzt|festgesetzte\s+Steuer/
+      /Festgesetzt\s+werden|festzusetzende\s+Einkommensteuer|festgesetzte\s+Einkommensteuer|Einkommensteuer\s+festgesetzt|festgesetzte\s+Steuer/
     ) || null;
   const vorauszahlungen =
     extractLabeledAmount(
       text,
-      /(?:Einkommensteuer[-\s]*)?Vorauszahlungen|geleistete\s+Vorauszahlungen|anrechenbare\s+Vorauszahlungen/
+      /bereits\s+getilgt|(?:Einkommensteuer[-\s]*)?Vorauszahlungen|geleistete\s+Vorauszahlungen|anrechenbare\s+Vorauszahlungen|Einkommenst\.?\s*Vorausz/
     ) || null;
 
   const arbeitnehmerPauschbetrag =
@@ -449,7 +468,7 @@ export function extractPriorElsterProfile(
   const werbungskosten =
     extractLabeledAmount(
       text,
-      /Werbungskosten(?!\s*pausch)|berücksichtigte\s+Werbungskosten/
+      /Summe\s+der\s+Werbungskosten|Werbungskosten(?!\s*pausch)|berücksichtigte\s+Werbungskosten/
     ) ||
     arbeitnehmerPauschbetrag ||
     null;
@@ -458,7 +477,12 @@ export function extractPriorElsterProfile(
       text,
       /Sonderausgaben-Pauschbetrag|Sonderausgabenpauschbetrag/
     ) || null;
+  // Prefer Vorsorge-Summe / Altersvorsorge residual when present
   const sonderausgaben =
+    extractLabeledAmount(
+      text,
+      /Summe\s+der\s+abziehbaren\s+Vorsorgeaufwendungen|abziehbare\s+Vorsorgeaufwendungen/
+    ) ||
     extractLabeledAmount(text, /Sonderausgaben(?!-?Pausch)/) ||
     sonderausgabenPauschbetrag ||
     null;
@@ -480,24 +504,54 @@ export function extractPriorElsterProfile(
   const sparerpauschbetrag =
     extractLabeledAmount(text, /Sparerpauschbetrag|Sparer-Pauschbetrag/) ||
     null;
+  // Prefer final "noch zu zahlen" over intermediate underpayment / verbleibende Steuer
   const nachzahlung =
+    extractLabeledAmount(text, /noch\s+zu\s+zahlen/) ||
+    extractLabeledAmount(text, /mithin\s+sind\s+zu\s+wenig\s+entrichtet/) ||
     extractLabeledAmount(
       text,
-      /Nachzahlung|verbleibende\s+Steuer|Abschlusszahlung|zu\s+zahlende\s+Steuer/
-    ) || null;
+      /Nachzahlung|Abschlusszahlung|zu\s+zahlende\s+Steuer/
+    ) ||
+    extractLabeledAmount(text, /verbleibende\s+Steuer/) ||
+    null;
   const erstattung =
-    extractLabeledAmount(text, /Erstattung|Steuererstattung|Guthaben/) || null;
-
-  const spouseIncome =
     extractLabeledAmount(
       text,
-      /(?:Ehegatte|Ehegattin|Ehepartner|Partner)[^\n]{0,40}(?:Bruttoarbeitslohn|Arbeitslohn|Einkünfte)/
+      /mithin\s+sind\s+zu\s+viel\s+entrichtet|Erstattung|Steuererstattung|Guthaben/
+    ) || null;
+
+  const zuVersteuerndesEinkommen =
+    extractLabeledAmount(
+      text,
+      /zu\s+versteuerndes\s+Einkommen|maßgebender\s+Betrag|ESt-Tarifs?\s+maßgebender\s+Betrag/
+    ) || null;
+  const verspaetungszuschlag =
+    extractLabeledAmount(
+      text,
+      /Zuschlag\s+wegen\s+versp[aä]teter\s+Abgabe(?:\/Nichtabgabe)?(?:\s+der\s+Einkommensteuererkl[aä]rung)?(?:\s*\([^)]*\))?/
     ) ||
     extractLabeledAmount(
       text,
-      /Bruttoarbeitslohn\s+(?:Ehegatte|Ehegattin|Partner)/
+      /Versp[aä]tungszuschlag(?!\s+und)(?!\s*,)/
     ) ||
     null;
+  const nachzahlungszinsen =
+    extractLabeledAmount(
+      text,
+      /Nachzahlungszinsen|festzusetzende\s+Zinsen\s*\(?Nachzahlungszinsen\)?/
+    ) || null;
+
+  const spouseIncome =
+    bruttoCols[1] ??
+    (extractLabeledAmount(
+      text,
+      /(?:Ehegatte|Ehegattin|Ehepartner|Partner|Ehefrau)[^\n]{0,40}(?:Bruttoarbeitslohn|Arbeitslohn|Einkünfte)/
+    ) ||
+      extractLabeledAmount(
+        text,
+        /Bruttoarbeitslohn\s+(?:Ehegatte|Ehegattin|Partner|Ehefrau)/
+      ) ||
+      null);
 
   const partnerIdNr = extractPartnerIdNr(text, idNr);
   const partnerSteuernummer = (() => {
@@ -564,7 +618,7 @@ export function extractPriorElsterProfile(
   const foreignWithholdingTax =
     extractLabeledAmount(
       text,
-      /Quellensteuer|ausländische\s+(?:Steuer|Abzug)|Schweizer\s+Quellensteuer/
+      /Abzugsteuer\s+Schweiz|Quellensteuer|ausländische\s+(?:Steuer|Abzug)|Schweizer\s+Quellensteuer/
     ) || null;
 
   const sourceYear = inferBescheidSourceYear(fileName, content || '');
@@ -603,10 +657,14 @@ export function extractPriorElsterProfile(
   push('kinderfreibetragHint', kinderfreibetrag);
   push('kinderzuschlagHint', kinderzuschlag);
   push('sparerpauschbetragHint', sparerpauschbetrag);
+  // Prefer open balance (noch zu zahlen) over tiny "zu viel entrichtet" credits
   push(
     'erstattungOderNachzahlungHint',
-    erstattung ?? nachzahlung
+    nachzahlung ?? erstattung
   );
+  push('zuVersteuerndesEinkommenHint', zuVersteuerndesEinkommen);
+  push('verspaetungszuschlagHint', verspaetungszuschlag);
+  push('nachzahlungszinsenHint', nachzahlungszinsen);
   push('partnerVorname', partnerName.vorname);
   push('partnerNachname', partnerName.nachname);
   push('partnerIdNr', partnerIdNr);
@@ -683,7 +741,10 @@ export function extractPriorElsterProfile(
     kinderfreibetrag,
     kinderzuschlag,
     sparerpauschbetrag,
-    erstattungOderNachzahlung: erstattung ?? nachzahlung,
+    erstattungOderNachzahlung: nachzahlung ?? erstattung,
+    zuVersteuerndesEinkommen,
+    verspaetungszuschlag,
+    nachzahlungszinsen,
     partnerVorname: partnerName.vorname ?? null,
     partnerNachname: partnerName.nachname ?? null,
     partnerIdNr,

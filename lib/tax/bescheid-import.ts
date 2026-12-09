@@ -176,8 +176,26 @@ export function buildBescheidImportPreview(
     field('sparerpauschbetrag', 'Sparerpauschbetrag', pe.sparerpauschbetrag, 'betrag'),
     field(
       'erstattungOderNachzahlung',
-      'Erstattung / Nachzahlung',
+      'Noch zu zahlen / Nachzahlung',
       pe.erstattungOderNachzahlung,
+      'betrag'
+    ),
+    field(
+      'zuVersteuerndesEinkommen',
+      'Zu versteuerndes Einkommen',
+      pe.zuVersteuerndesEinkommen,
+      'betrag'
+    ),
+    field(
+      'verspaetungszuschlag',
+      'Verspätungszuschlag',
+      pe.verspaetungszuschlag,
+      'betrag'
+    ),
+    field(
+      'nachzahlungszinsen',
+      'Nachzahlungszinsen',
+      pe.nachzahlungszinsen,
       'betrag'
     ),
     field('hasRentalIncome', 'Vermietung erkannt', pe.hasRentalIncome, 'flag'),
@@ -193,7 +211,7 @@ export function buildBescheidImportPreview(
     ),
     field(
       'foreignWithholdingTax',
-      'Quellensteuer Ausland',
+      'Abzugsteuer Schweiz / Quellensteuer',
       pe.foreignWithholdingTax,
       'betrag'
     ),

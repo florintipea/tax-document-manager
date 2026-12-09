@@ -1,0 +1,37 @@
+{
+  "id": "musterbescheid-2024-zusammen",
+  "titleDe": "Musterbescheid 2024 (Zusammenveranlagung) — Strukturvorlage",
+  "year": 2024,
+  "noticeDe": "Musterbescheid-Struktur (Hilfsmittel) — analog zum Finanzamt-Layout, keine amtliche Festsetzung, keine Steuerberatung.",
+  "disclaimerDe": "Muster-/Schema-Referenz (Hilfsmittel). Kein offizieller Bescheid, keine Steuerberatung, kein ELSTER-Auto-Submit.",
+  "filingMode": "zusammen",
+  "formatSchemaId": "de-einkommensteuerbescheid-finanzamt-typewriter",
+  "columns": ["Ehemann", "Ehefrau", "insgesamt"],
+  "sections": [
+    "Art der Steuerfestsetzung",
+    "Abrechnung",
+    "Vorauszahlungen",
+    "Besteuerungsgrundlagen",
+    "Einkünfte nichtselbständig",
+    "Vermietung und Verpachtung",
+    "Summe der Einkünfte",
+    "Sonderausgaben",
+    "zu versteuerndes Einkommen",
+    "Verspätungszuschlag",
+    "Solidaritätszuschlag",
+    "Nachzahlungszinsen"
+  ],
+  "sampleAmounts": {
+    "festgesetzteEinkommensteuer": 13158,
+    "taxWithheld": 331,
+    "foreignWithholdingTax": 2846,
+    "vorauszahlungen": 8099,
+    "erstattungOderNachzahlung": 1864.07,
+    "employmentIncome": 65382,
+    "spouseIncome": 18346,
+    "summeEinkuenfte": 88752,
+    "zuVersteuerndesEinkommen": 74297,
+    "verspaetungszuschlag": 75,
+    "nachzahlungszinsen": 16
+  }
+}

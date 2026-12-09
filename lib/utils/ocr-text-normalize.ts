@@ -21,7 +21,34 @@ export function normalizeOcrBescheidText(text: string): string {
 
   let t = text.replace(/\u00a0/g, ' ').replace(/[ \t]+\n/g, '\n');
 
-  // Label repairs (aged-paper / yellow scans often garble these)
+  // Finanzamt spaced-out section headers: "V o r a u s z a h l u n g e n"
+  const spacedHeaders: Array<[RegExp, string]> = [
+    [
+      /V\s+o\s+r\s+a\s+u\s+s\s+z\s+a\s+h\s+l\s+u\s+n\s+g\s+e\s+n/gi,
+      'Vorauszahlungen',
+    ],
+    [
+      /B\s+e\s+s\s+t\s+e\s+u\s+e\s+r\s+u\s+n\s+g\s+s\s+g\s+r\s+u\s+n\s+d\s+l\s+a\s+g\s+e\s+n/gi,
+      'Besteuerungsgrundlagen',
+    ],
+    [
+      /E\s+i\s+n\s+k\s+o\s+m\s+m\s+e\s+n\s+s\s+t\s+e\s+u\s+e\s+r/gi,
+      'Einkommensteuer',
+    ],
+    [
+      /S\s+o\s+l\s+i\s+d\s+a\s+r\s+i\s+t[aä]\s*t\s+s\s+z\s+u\s+s\s+c\s+h\s+l\s+a\s+g/gi,
+      'Solidaritätszuschlag',
+    ],
+  ];
+  for (const [re, rep] of spacedHeaders) {
+    t = t.replace(re, rep);
+  }
+
+  // Collapse very long dotted leaders so amount parsers see label → value
+  t = t.replace(/\.{4,}/g, ' .... ');
+  t = t.replace(/·{3,}/g, ' .... ');
+
+  // Label repairs (aged-paper / yellow / typewriter scans often garble these)
   const labelFixes: Array<[RegExp, string]> = [
     [/[Il1|]dent[il1|]f[il1|]kationsnummer/gi, 'Identifikationsnummer'],
     [/steuerl[il1|]che\s+Ident[il1|]fikationsnummer/gi, 'steuerliche Identifikationsnummer'],
@@ -33,13 +60,26 @@ export function normalizeOcrBescheidText(text: string): string {
     [/Einkornmensteuer|Einkornrnensteuer|Einkornmensteuer|Einkornrnensteuer/gi, 'Einkommensteuer'],
     [/Eink[o0]mmensteuer/gi, 'Einkommensteuer'],
     [/[Ff]estgesetz[tl1]e/gi, 'festgesetzte'],
+    [/Festgesetzt\s+werden/gi, 'Festgesetzt werden'],
     [/Bruttoarbe[il1|]ts[il1|]ohn/gi, 'Bruttoarbeitslohn'],
     [/Summe\s+der\s+Eink[uü]nfte/gi, 'Summe der Einkünfte'],
     [/Gesamtbetrag\s+der\s+Eink[uü]nfte/gi, 'Gesamtbetrag der Einkünfte'],
+    [/zu\s+versteuerndes\s+Einkommen/gi, 'zu versteuerndes Einkommen'],
     [/[Ll]ohnsteuer/gi, 'Lohnsteuer'],
+    [/Steuerabzug\s+vom\s+Lohn/gi, 'Steuerabzug vom Lohn'],
     [/K[il1|]rchensteuer/gi, 'Kirchensteuer'],
     [/So[il1|]idar[il1|]t[aä]tszusch[il1|]ag/gi, 'Solidaritätszuschlag'],
     [/Vorauszahlungen/gi, 'Vorauszahlungen'],
+    [/bereits\s+get[il1|]lgt/gi, 'bereits getilgt'],
+    [/noch\s+zu\s+zahlen/gi, 'noch zu zahlen'],
+    [/verble[il1|]bende\s+Steuer/gi, 'verbleibende Steuer'],
+    [/Abzugsteuer\s+Schwe[il1|]z/gi, 'Abzugsteuer Schweiz'],
+    [/Kapitalertragsteuer/gi, 'Kapitalertragsteuer'],
+    [/Versp[aä]tungszuschlag/gi, 'Verspätungszuschlag'],
+    [/Nachzahlungszinsen|festzusetzende\s+Zinsen/gi, 'Nachzahlungszinsen'],
+    [/Entfernungspauschale/gi, 'Entfernungspauschale'],
+    [/Kinderbetreuungskosten/gi, 'Kinderbetreuungskosten'],
+    [/zumutbare\s+Belastung/gi, 'zumutbare Belastung'],
     [/Zusammenveran[il1|]agung/gi, 'Zusammenveranlagung'],
     [/Finanzarnt|Finanzarnt/gi, 'Finanzamt'],
     [/Besche[il1|]d/gi, 'Bescheid'],
@@ -47,12 +87,14 @@ export function normalizeOcrBescheidText(text: string): string {
     [/Werbungsk[o0]sten/gi, 'Werbungskosten'],
     [/Arbeitnehmer-?Pauschbetrag/gi, 'Arbeitnehmer-Pauschbetrag'],
     [/Sonderausgaben/gi, 'Sonderausgaben'],
+    [/Altersvorsorgeaufwendungen/gi, 'Altersvorsorgeaufwendungen'],
     [/au[sß]ergew[oö]hnliche\s+Belastungen/gi, 'außergewöhnliche Belastungen'],
     [/Kinderzuschlag/gi, 'Kinderzuschlag'],
     [/Kinderfreibetrag/gi, 'Kinderfreibetrag'],
     [/Sparerpauschbetrag|Sparer-Pauschbetrag/gi, 'Sparerpauschbetrag'],
     [/Grenzg[aä]nger|Grenzgaenger/gi, 'Grenzgänger'],
     [/Doppelbesteuerungsabkommen/gi, 'Doppelbesteuerungsabkommen'],
+    [/Vermietung\s+und\s+Verpachtung/gi, 'Vermietung und Verpachtung'],
   ];
   for (const [re, rep] of labelFixes) {
     t = t.replace(re, rep);
@@ -134,7 +176,7 @@ export function isLegalBoilerplatePageText(
 export function hasBescheidAmountLabels(
   text: string | null | undefined
 ): boolean {
-  return /Bruttoarbeitslohn|Summe\s+der\s+Eink[uü]nfte|Gesamtbetrag\s+der\s+Eink[uü]nfte|festgesetzte\s+(?:Einkommen)?steuer|Vorauszahlungen|Lohnsteuer|Solidarit[aä]tszuschlag|zu\s+zahlende\s+Steuer|Erstattung|Werbungskosten|Arbeitnehmer-Pauschbetrag|Sonderausgaben|au[sß]ergew[oö]hnliche\s+Belastungen|Kinderzuschlag|Grenzg[aä]nger/i.test(
+  return /Bruttoarbeitslohn|Summe\s+der\s+Eink[uü]nfte|Gesamtbetrag\s+der\s+Eink[uü]nfte|festgesetzte\s+(?:Einkommen)?steuer|Festgesetzt\s+werden|festzusetzende\s+Einkommensteuer|Vorauszahlungen|bereits\s+getilgt|Lohnsteuer|Steuerabzug\s+vom\s+Lohn|Solidarit[aä]tszuschlag|zu\s+zahlende\s+Steuer|noch\s+zu\s+zahlen|verbleibende\s+Steuer|Erstattung|Werbungskosten|Arbeitnehmer-Pauschbetrag|Sonderausgaben|au[sß]ergew[oö]hnliche\s+Belastungen|Kinderzuschlag|Grenzg[aä]nger|Abzugsteuer\s+Schweiz|zu\s+versteuerndes\s+Einkommen|Besteuerungsgrundlagen|Versp[aä]tungszuschlag|Nachzahlungszinsen|Entfernungspauschale/i.test(
     text || ''
   );
 }

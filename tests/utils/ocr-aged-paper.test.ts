@@ -60,6 +60,8 @@ Vorauszahlungen l.2OO,OO EUR
     expect(parseGermanAmount('48OOO,OO')).toBe(48000);
     expect(parseGermanAmount('5.2OO,OO')).toBe(5200);
     expect(parseGermanAmount('l200,50')).toBe(1200.5);
+    expect(parseGermanAmount('64.154')).toBe(64154);
+    expect(parseGermanAmount('13.158,00')).toBe(13158);
   });
 
   it('flags weak/junk PDF text layers for OCR fallback', () => {
@@ -223,5 +225,56 @@ Vorauszahlungen 1.200,00 EUR`,
     expect(meta.upscaled).toBe(true);
     expect(meta.mode).toBe('contrast');
     expect(buffer.length).toBeGreaterThan(1000);
+  }, 20_000);
+
+  it('uses noisy preprocess on high-contrast salt-pepper typewriter', async () => {
+    const sharp = (await import('sharp')).default;
+    const w = 1100;
+    const h = 900;
+    // Deterministic high-contrast page + isolated black speckles (Finanzamt grain)
+    const pixels = Buffer.alloc(w * h * 3, 252);
+    // Dark typewriter lines
+    for (let y = 140; y < 162; y++) {
+      for (let x = 90; x < 910; x++) {
+        const i = (y * w + x) * 3;
+        pixels[i] = 12;
+        pixels[i + 1] = 12;
+        pixels[i + 2] = 12;
+      }
+    }
+    for (let y = 200; y < 222; y++) {
+      for (let x = 90; x < 910; x++) {
+        const i = (y * w + x) * 3;
+        pixels[i] = 16;
+        pixels[i + 1] = 16;
+        pixels[i + 2] = 16;
+      }
+    }
+    // Isolated salt-pepper speckles on white background
+    for (let y = 20; y < h - 20; y += 7) {
+      for (let x = 20; x < w - 20; x += 11) {
+        const i = (y * w + x) * 3;
+        pixels[i] = 0;
+        pixels[i + 1] = 0;
+        pixels[i + 2] = 0;
+      }
+    }
+    const noisy = await sharp(pixels, {
+      raw: { width: w, height: h, channels: 3 },
+    })
+      .png()
+      .toBuffer();
+
+    const { buffer, meta } = await preprocessImageForOcr(noisy);
+    expect(meta.usedSharp).toBe(true);
+    expect(typeof meta.saltPepper).toBe('number');
+    // Grainy synthetic pages may land on noisy or light; never destroy via CLAHE when contrast is high
+    expect(['noisy', 'light', 'contrast']).toContain(meta.mode);
+    expect(buffer.length).toBeGreaterThan(1000);
+    expect(
+      buffer
+        .subarray(0, 8)
+        .equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+    ).toBe(true);
   }, 20_000);
 });

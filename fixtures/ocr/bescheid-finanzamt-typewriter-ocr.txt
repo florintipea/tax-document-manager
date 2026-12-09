@@ -1,0 +1,98 @@
+# Synthetic OCR-like text derived from DE Einkommensteuerbescheid (Finanzamt
+# typewriter / salt-pepper scan layout). Anonymized Muster — Hilfsmittel only.
+# Amounts are sample layout values; no real IdNr / names / Steuernummer.
+
+Bescheid für 2024 über E i n k o m m e n s t e u e r, Solidaritätszuschlag, Verspätungszuschlag und Zinsen vom 03.12.2026
+
+Art der Steuerfestsetzung
+Der Bescheid ergeht nach § 164 Abs. 1 AO unter Vorbehalt der Nachprüfung.
+
+Festgesetzt werden.................... 13.158,00    16,00    75,00     0,00
+ab Steuerabzug vom Lohn...............    331,00                      0,00
+Kapitalertragsteuer...................     17,00                      0,93
+Abzugsteuer Schweiz...................  2.846,00
+verbleibende Steuer...................  9.964,00    16,00    75,00    -0,93
+
+Abrechnung (Stichtag 25.11.2026)
+bereits getilgt.......................  8.099,00     0,00     0,00     0,00
+mithin sind zu wenig entrichtet.......  1.865,00    16,00    75,00
+mithin sind zu viel entrichtet........                             0,93
+noch zu zahlen........................  1.864,07    16,00    75,00     0,00
+Bitte zahlen Sie spätestens am 07.01.2027   1.864,07    16,00    75,00
+
+V o r a u s z a h l u n g e n
+Als Vorauszahlungen werden festgesetzt und sind zu entrichten:
+2026 wie bisher
+2027
+2028 und weitere Jahre
+Einkommenst. Vorausz. 2026  6.625,00
+Soli. Zuschlag Vorausz. 2026  0,00
+
+B e s t e u e r u n g s g r u n d l a g e n
+Berechnung des zu versteuernden Einkommens
+                    Ehemann €    Ehefrau €    insgesamt €
+Einkünfte aus nichtselbständiger Arbeit
+Bruttoarbeitslohn ............ 65.382       18.346
+ab Werbungskosten
+Entfernungspauschale
+  Wege mit Pkw
+  76 Tage x 4 km x 0,30 = 91,20
+  154 Tage x 3 km x 0,30 = 138,60
+  Zusammen 229,80
+Arbeitsmittel 110
+Fortbildungskosten 410
+übrige Werbungskosten 379
+Summe der Werbungskosten ..... 1.191
+Arbeitnehmer-Pauschbetrag ...................... 1.230
+Einkünfte .................... 64.152       17.116
+
+Einkünfte aus Vermietung und Verpachtung
+EW-Aktenzeichen MUSTER-VV-001
+Einkünfte ....................  1.458        2.696
+
+Summe der Einkünfte .......... 68.940       19.812       88.752
+Gesamtbetrag der Einkünfte ... 68.940       19.812       88.752
+
+Sonderausgaben
+Altersvorsorgeaufwendungen ... 14.606
+ab Arbeitgeberanteil .........  7.824
+                               6.782
+Beiträge zur Krankenversicherung 4.086
+Beiträge zur Pflegeversicherung    279
+Summe 4.365
+Kinderbetreuungskosten ......... 995
+Krankheitskosten ............... 200
+zumutbare Belastung ............ 2.885
+außergewöhnliche Belastungen ... 0
+
+zu versteuerndes Einkommen ..................... 74.297
+Für die Anwendung des ESt-Tarifs maßgebender Betrag: 75.525
+
+Kapitalerträge ................... 25            25
+Sparer-Pauschbetrag .............. 25            25
+Einkünfte aus Kapitalvermögen i. S. d. § 32d Abs. 1 EStG  0  0
+
+Berechnung der Steuer
+zu versteuern mit Progressionsvorbehalt nach dem Splittingtarif
+mit 17,7103 % aus 74.297 ........................ 13.158
+festzusetzende Einkommensteuer .................. 13.158
+
+Verspätungszuschlag
+Zuschlag wegen verspäteter Abgabe/Nichtabgabe der Einkommensteuererklärung (§ 152 AO) .... 75
+
+Berechnung des Solidaritätszuschlags
+zu versteuerndes Einkommen unter Berücksichtigung von Freibeträgen für 2 Kind(er) i.H.v. 19.080 € .... 55.217
+darauf entfallende Einkommensteuer .............. 7.525,00
+Bemessungsgrundlage ............................. 7.525,00
+freibleibender Betrag ........................... 36.260,00
+davon 5,5 % Solidaritätszuschlag ................ 0,00
+
+Berechnung der Zinsen
+Festgesetzte Einkommensteuer vermindert um anzurechnende Steuerabzugsbeträge .... 9.964,00
+Festgesetzte Einkommensteuer -Vorauszahlungen ... 8.099,00
+Unterschiedsbetrag zu Ihren Ungunsten ........... 1.865,00
+180 Zinstage bei 1,80 % pro Jahr
+festzusetzende Zinsen (Nachzahlungszinsen) ...... 16,00
+
+Zusammenveranlagung Splittingtarif
+Grenzgänger Schweiz Abzugsteuer

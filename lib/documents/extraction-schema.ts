@@ -32,6 +32,11 @@ export const extractableFieldKeySchema = z.enum([
   'sonderausgaben',
   'werbungskosten',
   'erstattungOderNachzahlung',
+  'zuVersteuerndesEinkommen',
+  'verspaetungszuschlag',
+  'nachzahlungszinsen',
+  'spouseIncome',
+  'foreignWithholdingTax',
 ]);
 
 export const extractedFieldSchema = z
@@ -109,6 +114,10 @@ export const aiExtractionJsonSchema = z
         spouseIncome: aiAmountFieldSchema,
         foreignEmploymentIncome: aiAmountFieldSchema,
         foreignWithholdingTax: aiAmountFieldSchema,
+        erstattungOderNachzahlung: aiAmountFieldSchema,
+        zuVersteuerndesEinkommen: aiAmountFieldSchema,
+        verspaetungszuschlag: aiAmountFieldSchema,
+        nachzahlungszinsen: aiAmountFieldSchema,
       })
       .strict()
       .optional(),
@@ -187,6 +196,16 @@ export function parseAiExtractionJson(raw: unknown): AiExtractionJson | null {
       'vorauszahlungen',
       'sonderausgaben',
       'werbungskosten',
+      'aussergewoehnlicheBelastungen',
+      'kinderfreibetrag',
+      'kinderzuschlag',
+      'spouseIncome',
+      'foreignEmploymentIncome',
+      'foreignWithholdingTax',
+      'erstattungOderNachzahlung',
+      'zuVersteuerndesEinkommen',
+      'verspaetungszuschlag',
+      'nachzahlungszinsen',
     ]);
     for (const k of Object.keys(am)) {
       if (!amountKeys.has(k)) delete am[k];
