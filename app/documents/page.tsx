@@ -2,7 +2,7 @@
 
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Loading } from "@/components/ui/loading";
 import { Button } from "@/components/ui/button";
@@ -75,9 +75,38 @@ export default function DocumentsPage() {
   const [expandedExtractionId, setExpandedExtractionId] = useState<string | null>(null);
   const [impactPreviews, setImpactPreviews] = useState<BelegImpactPreview[]>([]);
   const [bescheidPreview, setBescheidPreview] = useState<BescheidClientPreview | null>(null);
+  /** Track docs that were processing so we can open Bescheid-Vorschau when OCR finishes in background. */
+  const processingIdsRef = useRef<Set<string>>(new Set());
+  const offeredBescheidDocIdsRef = useRef<Set<string>>(new Set());
   const checklistYear = filters.year
     ? Number(filters.year)
     : new Date().getFullYear() - 1;
+
+  const offerBescheidPreview = useCallback(
+    (
+      preview: BescheidClientPreview | Record<string, unknown> | null | undefined
+    ) => {
+      if (
+        preview &&
+        typeof preview === "object" &&
+        (preview as { detected?: boolean }).detected &&
+        (preview as { documentId?: string }).documentId
+      ) {
+        const documentId = (preview as { documentId: string }).documentId;
+        const alreadyOffered = offeredBescheidDocIdsRef.current.has(documentId);
+        offeredBescheidDocIdsRef.current.add(documentId);
+        setBescheidPreview(preview as BescheidClientPreview);
+        if (!alreadyOffered) {
+          toast.success(
+            "Bescheid erkannt — bitte Vorschau prüfen und übernehmen"
+          );
+        }
+        return true;
+      }
+      return false;
+    },
+    []
+  );
 
   useEffect(() => {
     if (status === "unauthenticated") {
@@ -135,6 +164,34 @@ export default function DocumentsPage() {
   });
 
   const documents: Document[] = data?.documents || [];
+
+  // When chunked OCR finishes (list refetch), surface Steuerprofil-Vorschau — same as upload path.
+  useEffect(() => {
+    if (status !== "authenticated" || !documents.length) return;
+    const nowProcessing = new Set(
+      documents
+        .filter((d) => d.extractionStatus === "processing")
+        .map((d) => d.id)
+    );
+    const finishedIds = [...processingIdsRef.current].filter(
+      (id) => !nowProcessing.has(id)
+    );
+    processingIdsRef.current = nowProcessing;
+    if (!finishedIds.length || bescheidPreview) return;
+
+    for (const id of finishedIds) {
+      const doc = documents.find((d) => d.id === id);
+      if (!doc || doc.extractionStatus === "failed") continue;
+      void fetch(`/api/documents/${id}/analysis`)
+        .then((r) => r.json().catch(() => ({})))
+        .then((payload) => {
+          if (payload?.ready) {
+            offerBescheidPreview(payload.bescheidImportPreview);
+          }
+        })
+        .catch(() => undefined);
+    }
+  }, [documents, status, bescheidPreview, offerBescheidPreview]);
 
   const deleteMutation = useMutation({
     mutationFn: async (ids: string[]) => {
@@ -393,8 +450,12 @@ export default function DocumentsPage() {
       return { documentId, data };
     },
     onSuccess: ({ documentId }) => {
+      processingIdsRef.current.add(documentId);
       queryClient.invalidateQueries({ queryKey: ["documents"] });
-      toast.loading("OCR/Analyse neu gestartet…", { id: `ocr-${documentId}` });
+      toast.loading(
+        "OCR neu gestartet — große Scans brauchen oft 5–15 Min. (Seite X von Y)…",
+        { id: `ocr-${documentId}` }
+      );
       void pollDocumentAnalysis(documentId, {
         timeoutMs: 300_000,
         absoluteTimeoutMs: 1_080_000,
@@ -403,8 +464,19 @@ export default function DocumentsPage() {
       })
         .then((polled) => {
           toast.dismiss(`ocr-${documentId}`);
-          if (polled.ready) {
-            toast.success("Analyse fertig");
+          const offered = offerBescheidPreview(polled.bescheidImportPreview);
+          if (!offered && polled.ready) {
+            if (polled.extractionStatus === "failed") {
+              toast.error(
+                polled.processing?.errorDe ||
+                  polled.messageDe ||
+                  "Analyse fehlgeschlagen — bitte „Erneut analysieren“ tippen"
+              );
+            } else {
+              toast.success(
+                "Analyse fertig. Kein Bescheid erkannt — ggf. Extraktion öffnen oder erneut versuchen."
+              );
+            }
           }
           queryClient.invalidateQueries({ queryKey: ["documents"] });
           queryClient.invalidateQueries({ queryKey: ["dashboard"] });
@@ -414,7 +486,7 @@ export default function DocumentsPage() {
           toast.error(
             err instanceof Error
               ? err.message
-              : "Analyse fehlgeschlagen — bitte erneut versuchen"
+              : "Analyse fehlgeschlagen — Datei bleibt gespeichert. Bitte „Erneut analysieren“."
           );
           queryClient.invalidateQueries({ queryKey: ["documents"] });
         });
@@ -615,11 +687,23 @@ export default function DocumentsPage() {
             <BescheidImportPrompt
               preview={bescheidPreview}
               onApplied={() => {
+                if (bescheidPreview.documentId) {
+                  offeredBescheidDocIdsRef.current.delete(
+                    bescheidPreview.documentId
+                  );
+                }
                 setBescheidPreview(null);
                 queryClient.invalidateQueries({ queryKey: ["documents"] });
                 queryClient.invalidateQueries({ queryKey: ["dashboard"] });
               }}
-              onDismiss={() => setBescheidPreview(null)}
+              onDismiss={() => {
+                if (bescheidPreview.documentId) {
+                  offeredBescheidDocIdsRef.current.delete(
+                    bescheidPreview.documentId
+                  );
+                }
+                setBescheidPreview(null);
+              }}
             />
           )}
 
