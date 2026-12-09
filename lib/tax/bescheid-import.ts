@@ -200,6 +200,12 @@ export function buildBescheidImportPreview(
     ),
     field('hasRentalIncome', 'Vermietung erkannt', pe.hasRentalIncome, 'flag'),
     field('hasCapitalIncome', 'Kapitalerträge erkannt', pe.hasCapitalIncome, 'flag'),
+    field(
+      'hasBusinessIncome',
+      'Gewerbebetrieb erkannt',
+      pe.hasBusinessIncome,
+      'flag'
+    ),
     field('isCrossBorder', 'Grenzgänger / Ausland erkannt', pe.isCrossBorder, 'flag'),
     field('workCountry', 'Arbeitsland (Hinweis)', pe.workCountry, 'stammdaten'),
     field('dbaMethodHint', 'DBA-Methode (Hinweis)', pe.dbaMethodHint, 'flag'),

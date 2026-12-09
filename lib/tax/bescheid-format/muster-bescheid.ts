@@ -95,10 +95,23 @@ export const MUSTERBESCHEID_2024: MusterBescheidTemplate = {
       noteDe: 'inkl. Entfernungspauschale Tage×km×0,30',
     },
     {
+      sectionId: 'einkuenfte_gewerbe',
+      labelDe: 'Einkünfte aus Gewerbebetrieb (Einzelunternehmer)',
+      fieldKey: 'hasBusinessIncome',
+      values: { ehemann: 3330 },
+    },
+    {
       sectionId: 'einkuenfte_vermietung',
       labelDe: 'Einkünfte V+V',
       fieldKey: 'hasRentalIncome',
       values: { ehemann: 1458, ehefrau: 2696 },
+    },
+    {
+      sectionId: 'jahresvorauszahlungen',
+      labelDe: 'Jahresvorauszahlungsbetrag 2027 (ESt)',
+      fieldKey: 'vorauszahlungen',
+      values: { single: 9949 },
+      noteDe: 'Folgejahr-Orientierung — nicht mit bereits getilgt vermischen',
     },
     {
       sectionId: 'summe_einkuenfte',
@@ -152,6 +165,7 @@ export const MUSTERBESCHEID_2024: MusterBescheidTemplate = {
     isCrossBorder: true,
     hasRentalIncome: true,
     hasCapitalIncome: true,
+    hasBusinessIncome: true,
     verspaetungszuschlag: 75,
     nachzahlungszinsen: 16,
     werbungskosten: 1191,

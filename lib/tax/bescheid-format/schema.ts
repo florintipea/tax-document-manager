@@ -8,11 +8,14 @@ export type BescheidColumnId = 'ehemann' | 'ehefrau' | 'insgesamt' | 'single';
 
 export type BescheidSectionId =
   | 'header'
+  | 'festsetzung'
   | 'art_der_steuerfestsetzung'
   | 'abrechnung'
   | 'vorauszahlungen'
+  | 'jahresvorauszahlungen'
   | 'besteuerungsgrundlagen'
   | 'einkuenfte_nichtselbstaendig'
+  | 'einkuenfte_gewerbe'
   | 'einkuenfte_vermietung'
   | 'einkuenfte_kapital'
   | 'summe_einkuenfte'
@@ -23,6 +26,7 @@ export type BescheidSectionId =
   | 'verspaetungszuschlag'
   | 'solidaritaetszuschlag'
   | 'zinsen'
+  | 'rechtsbehelfsbelehrung'
   | 'legal_boilerplate';
 
 export type BescheidFieldKey =
@@ -48,6 +52,7 @@ export type BescheidFieldKey =
   | 'nachzahlungszinsen'
   | 'hasRentalIncome'
   | 'hasCapitalIncome'
+  | 'hasBusinessIncome'
   | 'isCrossBorder'
   | 'numberOfChildren'
   | 'deFilingMode';
@@ -73,6 +78,7 @@ export interface BescheidSectionSchema {
   markers: string[];
   columns?: BescheidColumnId[];
   labels: BescheidLabelPattern[];
+  notesDe?: string;
 }
 
 export interface BescheidFormatSchema {
@@ -122,6 +128,22 @@ export const EINKOMMENSTEUERBESCHEID_FORMAT: BescheidFormatSchema = {
           labelDe: 'Zusammenveranlagung / Splittingtarif',
           match: 'Zusammenveranlagung|Splittingtarif',
           fieldKey: 'deFilingMode',
+        },
+      ],
+    },
+    {
+      id: 'festsetzung',
+      titleDe: 'Festsetzung',
+      spacedTitleDe: 'F e s t s e t z u n g',
+      markers: ['Festsetzung', 'Art der Steuerfestsetzung'],
+      notesDe:
+        'Vier-Spalten-Tabelle: Einkommensteuer | Zinsen | Verspätungszuschlag | Solidaritätszuschlag',
+      labels: [
+        {
+          labelDe: 'Einkommensteuer / Zinsen / Verspätungszuschlag / Soli',
+          match:
+            'Einkommensteuer\\s*€|Zinsen\\s+zur\\s+Einkommenst|Versp[aä]tungszuschlag\\s*€|Solidarit[aä]tszuschlag\\s*€',
+          notesDe: 'Spaltenköpfe der Festsetzungstabelle',
         },
       ],
     },
@@ -184,7 +206,12 @@ export const EINKOMMENSTEUERBESCHEID_FORMAT: BescheidFormatSchema = {
       id: 'vorauszahlungen',
       titleDe: 'Vorauszahlungen',
       spacedTitleDe: 'V o r a u s z a h l u n g e n',
-      markers: ['Vorauszahlungen', 'Als Vorauszahlungen werden festgesetzt'],
+      markers: [
+        'Vorauszahlungen',
+        'Als Vorauszahlungen werden festgesetzt',
+        '2026 wie bisher',
+        '2028 und weitere Jahre',
+      ],
       labels: [
         {
           labelDe: 'Als Vorauszahlungen werden festgesetzt',
@@ -192,9 +219,40 @@ export const EINKOMMENSTEUERBESCHEID_FORMAT: BescheidFormatSchema = {
           fieldKey: 'vorauszahlungen',
         },
         {
+          labelDe: 'Nachträglich werden festgesetzt',
+          match: 'Nachtr[aä]glich\\s+werden\\s+festgesetzt',
+          notesDe: 'Nachträgliche Vorauszahlungs-Festsetzung',
+        },
+        {
           labelDe: '10. März / Juni / September / Dezember',
           match: '10\\.\\s*(?:März|Juni|September|Dezember)',
           notesDe: 'Quartals-Fälligkeiten Vorauszahlung',
+        },
+      ],
+    },
+    {
+      id: 'jahresvorauszahlungen',
+      titleDe: 'Berechnung der Jahresvorauszahlungen',
+      markers: [
+        'Jahresvorauszahlungen',
+        'Jahresvorauszahlungsbetrag',
+        'Berechnung der Jahresvorauszahlungen',
+      ],
+      labels: [
+        {
+          labelDe: 'Jahresvorauszahlungsbetrag Einkommensteuer',
+          match: 'Jahresvorauszahlungsbetrag.*?Einkommensteuer',
+          fieldKey: 'vorauszahlungen',
+          notesDe: 'Oft Folgejahr (z. B. 2027) — Orientierung',
+        },
+        {
+          labelDe: 'Abzugsteuer Schweiz vom Lohn',
+          match: 'Abzugsteuer\\s+Schweiz\\s+vom\\s+Lohn',
+          fieldKey: 'foreignWithholdingTax',
+        },
+        {
+          labelDe: 'Erläuterungen zu den Vorauszahlungen',
+          match: 'Erl[aä]uterungen\\s+zu\\s+den\\s+Vorauszahlungen',
         },
       ],
     },
@@ -242,6 +300,23 @@ export const EINKOMMENSTEUERBESCHEID_FORMAT: BescheidFormatSchema = {
           labelDe: 'Arbeitnehmer-Pauschbetrag',
           match: 'Arbeitnehmer-?Pauschbetrag',
           fieldKey: 'arbeitnehmerPauschbetrag',
+        },
+      ],
+    },
+    {
+      id: 'einkuenfte_gewerbe',
+      titleDe: 'Einkünfte aus Gewerbebetrieb',
+      markers: [
+        'Einkünfte aus Gewerbebetrieb',
+        'als Einzelunternehmer',
+        'Gewerbebetrieb',
+      ],
+      columns: ['ehemann', 'ehefrau', 'insgesamt'],
+      labels: [
+        {
+          labelDe: 'Einkünfte aus Gewerbebetrieb',
+          match: 'Eink[uü]nfte\\s+aus\\s+Gewerbebetrieb|als\\s+Einzelunternehmer',
+          fieldKey: 'hasBusinessIncome',
         },
       ],
     },
@@ -429,6 +504,24 @@ export const EINKOMMENSTEUERBESCHEID_FORMAT: BescheidFormatSchema = {
       ],
     },
     {
+      id: 'rechtsbehelfsbelehrung',
+      titleDe: 'Rechtsbehelfsbelehrung',
+      spacedTitleDe: 'R e c h t s b e h e l f s b e l e h r u n g',
+      markers: [
+        'Rechtsbehelfsbelehrung',
+        'Einspruch',
+        'Finanzgericht',
+      ],
+      notesDe:
+        'Rechtsmittel-Seite — wenig Betragsfelder; OCR nicht als Festsetzung werten',
+      labels: [
+        {
+          labelDe: 'Einspruch / Klagefrist',
+          match: 'Einspruch|innerhalb\\s+eines\\s+Monats|Finanzgericht',
+        },
+      ],
+    },
+    {
       id: 'legal_boilerplate',
       titleDe: 'Rechtliche Hinweise',
       markers: [
@@ -437,6 +530,7 @@ export const EINKOMMENSTEUERBESCHEID_FORMAT: BescheidFormatSchema = {
         'Zahlung und Folgen',
         'Mein ELSTER',
       ],
+      notesDe: 'Anhang-Seiten ohne Festsetzungsbeträge',
       labels: [],
     },
   ],

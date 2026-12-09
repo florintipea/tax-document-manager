@@ -96,3 +96,45 @@ festzusetzende Zinsen (Nachzahlungszinsen) ...... 16,00
 
 Zusammenveranlagung Splittingtarif
 Grenzgänger Schweiz Abzugsteuer
+
+--- PAGE: Festsetzung (ESt / Zinsen / Verspätung / Soli) ---
+F e s t s e t z u n g
+Art der Steuerfestsetzung
+Einkommensteuer €    Zinsen zur Einkommenst. €    Verspätungszuschlag €    Solidaritätszuschlag €
+Festgesetzt werden.................... 13.158,00    16,00    75,00     0,00
+ab Steuerabzug vom Lohn...............    331,00                      0,00
+Kapitalertragsteuer...................     17,00                      0,93
+Abzugsteuer Schweiz...................  2.846,00
+verbleibende Steuer...................  9.964,00    16,00    75,00    -0,93
+bereits getilgt.......................  8.099,00
+noch zu zahlen........................  1.864,07    16,00    75,00
+
+--- PAGE: Vorauszahlungen 2026–2028 + Gewerbe ---
+Nachträglich werden festgesetzt.......  6.625,00     0,00
+bisher bereits festgesetzt............  3.324,00
+insgesamt.............................  9.949,00
+bereits getilgt (Vorausz.)............  2.493,00
+mithin sind zu wenig entrichtet.......  7.456,00
+Als Vorauszahlungen werden festgesetzt:
+10. März € / 10. Juni € / 10. September € / 10. Dezember €
+2026 wie bisher ..........              831,00 (Dez)
+2027 .....................  2.487,00  2.487,00  2.487,00  2.487,00
+2028 und weitere Jahre ...  2.487,00  2.487,00  2.487,00  2.487,00
+Einkünfte aus Gewerbebetrieb
+als Einzelunternehmer ................  3.330
+
+--- PAGE: Jahresvorauszahlungen 2027 ---
+Berechnung der Jahresvorauszahlungen 2027
+zu versteuern nach dem Splittingtarif aus 75.525 .... 13.018
+Einkommensteuer ..................................... 13.018
+ab Steuerabzug vom Lohn .............................    169
+Abzugsteuer Schweiz vom Lohn des Ehemannes ..........  2.900
+Jahresvorauszahlungsbetrag 2027 - Einkommensteuer - .  9.949
+Jahresvorauszahlungsbetrag 2027 - Solidaritätszuschlag -  0,00
+Erläuterungen zu den Vorauszahlungen
+
+--- PAGE: Rechtsbehelfsbelehrung (wenig Beträge) ---
+R e c h t s b e h e l f s b e l e h r u n g
+Gegen diesen Bescheid kann innerhalb eines Monats Einspruch eingelegt werden.
+Zuständig ist das Finanzamt. Klage vor dem Finanzgericht ist möglich.
+Die Anfechtung hat keine aufschiebende Wirkung; fällige Beträge bleiben zahlbar.

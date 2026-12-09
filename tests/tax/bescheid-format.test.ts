@@ -18,9 +18,13 @@ describe('Bescheid format schema + Muster template', () => {
       'insgesamt',
     ]);
     const ids = EINKOMMENSTEUERBESCHEID_FORMAT.sections.map((s) => s.id);
+    expect(ids).toContain('festsetzung');
     expect(ids).toContain('art_der_steuerfestsetzung');
     expect(ids).toContain('besteuerungsgrundlagen');
     expect(ids).toContain('vorauszahlungen');
+    expect(ids).toContain('jahresvorauszahlungen');
+    expect(ids).toContain('einkuenfte_gewerbe');
+    expect(ids).toContain('rechtsbehelfsbelehrung');
     expect(ids).toContain('sonderausgaben');
     expect(ids).toContain('zu_versteuerndes_einkommen');
     expect(EINKOMMENSTEUERBESCHEID_FORMAT.disclaimerDe).toMatch(/Hilfsmittel/i);
@@ -47,11 +51,15 @@ describe('Bescheid format schema + Muster template', () => {
       .filter((l) => !l.startsWith('#'))
       .join('\n');
     const sections = detectBescheidSections(text);
+    expect(sections).toContain('festsetzung');
     expect(sections).toContain('art_der_steuerfestsetzung');
     expect(sections).toContain('vorauszahlungen');
+    expect(sections).toContain('jahresvorauszahlungen');
+    expect(sections).toContain('einkuenfte_gewerbe');
     expect(sections).toContain('besteuerungsgrundlagen');
     expect(sections).toContain('sonderausgaben');
     expect(sections).toContain('verspaetungszuschlag');
+    expect(sections).toContain('rechtsbehelfsbelehrung');
   });
 
   it('ships Musterbescheid sample with pending_review-oriented hints', () => {

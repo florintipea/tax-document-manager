@@ -72,6 +72,7 @@ export interface PriorElsterProfileExtract {
   spouseIncome?: number | null;
   hasRentalIncome?: boolean | null;
   hasCapitalIncome?: boolean | null;
+  hasBusinessIncome?: boolean | null;
   hasEmploymentIncome?: boolean | null;
   /** Grenzgaenger / DBA / CH */
   isCrossBorder?: boolean | null;
@@ -603,6 +604,12 @@ export function extractPriorElsterProfile(
   const hasCapitalIncome = /Kapitalerträge|Anlage\s+KAP\b/i.test(text)
     ? true
     : null;
+  const hasBusinessIncome =
+    /Eink[uü]nfte\s+aus\s+Gewerbebetrieb|Gewerbebetrieb|als\s+Einzelunternehmer|Anlage\s+G\b/i.test(
+      text
+    )
+      ? true
+      : null;
   const hasEmploymentIncome =
     employmentIncome != null ||
     /nichtselbständiger\s+Arbeit|Anlage\s+N\b|Bruttoarbeitslohn/i.test(text)
@@ -642,6 +649,7 @@ export function extractPriorElsterProfile(
   push('religion', religion);
   push('hasRentalIncome', hasRentalIncome);
   push('hasCapitalIncome', hasCapitalIncome);
+  push('hasBusinessIncome', hasBusinessIncome);
   push('hasEmploymentIncome', hasEmploymentIncome);
   push('employmentIncomeHint', employmentIncome);
   push('summeEinkuenfteHint', summeEinkuenfte);
@@ -754,6 +762,7 @@ export function extractPriorElsterProfile(
     spouseIncome,
     hasRentalIncome,
     hasCapitalIncome,
+    hasBusinessIncome,
     hasEmploymentIncome,
     isCrossBorder: gg.isCrossBorder,
     workCountry: gg.workCountry,

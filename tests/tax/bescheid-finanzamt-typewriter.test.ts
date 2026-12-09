@@ -11,6 +11,7 @@ import {
 } from '@/lib/tax/extract-euro';
 import {
   hasBescheidAmountLabels,
+  isLegalBoilerplatePageText,
   normalizeOcrBescheidText,
 } from '@/lib/utils/ocr-text-normalize';
 
@@ -83,6 +84,19 @@ describe('Finanzamt typewriter Bescheid OCR fixtures', () => {
     expect(profile.nachzahlungszinsen).toBe(16);
     expect(profile.hasRentalIncome).toBe(true);
     expect(profile.hasCapitalIncome).toBe(true);
+    expect(profile.hasBusinessIncome).toBe(true);
+  });
+
+  it('treats Rechtsbehelfsbelehrung as legal page without amount fields', () => {
+    const legal = `
+R e c h t s b e h e l f s b e l e h r u n g
+Gegen diesen Bescheid kann innerhalb eines Monats Einspruch eingelegt werden.
+Zuständig ist das Finanzamt. Klage vor dem Finanzgericht ist möglich.
+`;
+    const fixed = normalizeOcrBescheidText(legal);
+    expect(fixed).toMatch(/Rechtsbehelfsbelehrung/i);
+    expect(isLegalBoilerplatePageText(fixed)).toBe(true);
+    expect(hasBescheidAmountLabels(fixed)).toBe(false);
   });
 
   it('builds pending_review import preview with mapped labels', () => {

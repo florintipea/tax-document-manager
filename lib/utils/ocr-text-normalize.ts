@@ -31,6 +31,11 @@ export function normalizeOcrBescheidText(text: string): string {
       /B\s+e\s+s\s+t\s+e\s+u\s+e\s+r\s+u\s+n\s+g\s+s\s+g\s+r\s+u\s+n\s+d\s+l\s+a\s+g\s+e\s+n/gi,
       'Besteuerungsgrundlagen',
     ],
+    [/F\s+e\s+s\s+t\s+s\s+e\s+t\s+z\s+u\s+n\s+g/gi, 'Festsetzung'],
+    [
+      /R\s+e\s+c\s+h\s+t\s+s\s+b\s+e\s+h\s+e\s+l\s+f\s+s\s+b\s+e\s+l\s+e\s+h\s+r\s+u\s+n\s+g/gi,
+      'Rechtsbehelfsbelehrung',
+    ],
     [
       /E\s+i\s+n\s+k\s+o\s+m\s+m\s+e\s+n\s+s\s+t\s+e\s+u\s+e\s+r/gi,
       'Einkommensteuer',
@@ -166,7 +171,9 @@ export function isLegalBoilerplatePageText(
     Number(/Säumniszuschlag|verspäteter\s+Zahlung/i.test(t)) +
     Number(/Datenschutzhinweis|Datenschutz-Grundverordnung|finanzamt\.de/i.test(t)) +
     Number(/Zu\s+Ihrer\s+Information|Mein\s+ELSTER/i.test(t)) +
-    Number(/Zahlung\s+und\s+Folgen/i.test(t));
+    Number(/Zahlung\s+und\s+Folgen/i.test(t)) +
+    Number(/Rechtsbehelfsbelehrung|Einspruch.*Monats|Finanzgericht/i.test(t)) * 2;
+  // Strong legal-page markers alone (Rechtsbehelfsbelehrung) count as appendix
   if (legalHits < 2) return false;
   // Still count as legal-only when amount labels are absent
   return !hasBescheidAmountLabels(t);
@@ -176,7 +183,7 @@ export function isLegalBoilerplatePageText(
 export function hasBescheidAmountLabels(
   text: string | null | undefined
 ): boolean {
-  return /Bruttoarbeitslohn|Summe\s+der\s+Eink[uü]nfte|Gesamtbetrag\s+der\s+Eink[uü]nfte|festgesetzte\s+(?:Einkommen)?steuer|Festgesetzt\s+werden|festzusetzende\s+Einkommensteuer|Vorauszahlungen|bereits\s+getilgt|Lohnsteuer|Steuerabzug\s+vom\s+Lohn|Solidarit[aä]tszuschlag|zu\s+zahlende\s+Steuer|noch\s+zu\s+zahlen|verbleibende\s+Steuer|Erstattung|Werbungskosten|Arbeitnehmer-Pauschbetrag|Sonderausgaben|au[sß]ergew[oö]hnliche\s+Belastungen|Kinderzuschlag|Grenzg[aä]nger|Abzugsteuer\s+Schweiz|zu\s+versteuerndes\s+Einkommen|Besteuerungsgrundlagen|Versp[aä]tungszuschlag|Nachzahlungszinsen|Entfernungspauschale/i.test(
+  return /Bruttoarbeitslohn|Summe\s+der\s+Eink[uü]nfte|Gesamtbetrag\s+der\s+Eink[uü]nfte|festgesetzte\s+(?:Einkommen)?steuer|Festgesetzt\s+werden|festzusetzende\s+Einkommensteuer|Vorauszahlungen|Jahresvorauszahlungsbetrag|bereits\s+getilgt|Lohnsteuer|Steuerabzug\s+vom\s+Lohn|Solidarit[aä]tszuschlag|zu\s+zahlende\s+Steuer|noch\s+zu\s+zahlen|verbleibende\s+Steuer|Erstattung|Werbungskosten|Arbeitnehmer-Pauschbetrag|Sonderausgaben|au[sß]ergew[oö]hnliche\s+Belastungen|Kinderzuschlag|Grenzg[aä]nger|Abzugsteuer\s+Schweiz|zu\s+versteuerndes\s+Einkommen|Besteuerungsgrundlagen|Versp[aä]tungszuschlag|Nachzahlungszinsen|Entfernungspauschale|Gewerbebetrieb|Einzelunternehmer/i.test(
     text || ''
   );
 }

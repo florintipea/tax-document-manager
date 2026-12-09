@@ -7,31 +7,50 @@
   "filingMode": "zusammen",
   "formatSchemaId": "de-einkommensteuerbescheid-finanzamt-typewriter",
   "columns": ["Ehemann", "Ehefrau", "insgesamt"],
+  "festsetzungColumns": [
+    "Einkommensteuer",
+    "Zinsen zur Einkommenst.",
+    "Verspätungszuschlag",
+    "Solidaritätszuschlag"
+  ],
   "sections": [
+    "Festsetzung",
     "Art der Steuerfestsetzung",
     "Abrechnung",
-    "Vorauszahlungen",
+    "Vorauszahlungen 2026–2028",
+    "Jahresvorauszahlungen 2027",
     "Besteuerungsgrundlagen",
     "Einkünfte nichtselbständig",
+    "Einkünfte Gewerbebetrieb",
     "Vermietung und Verpachtung",
     "Summe der Einkünfte",
     "Sonderausgaben",
     "zu versteuerndes Einkommen",
     "Verspätungszuschlag",
     "Solidaritätszuschlag",
-    "Nachzahlungszinsen"
+    "Nachzahlungszinsen",
+    "Rechtsbehelfsbelehrung (wenig Beträge)"
   ],
   "sampleAmounts": {
     "festgesetzteEinkommensteuer": 13158,
     "taxWithheld": 331,
     "foreignWithholdingTax": 2846,
     "vorauszahlungen": 8099,
+    "jahresvorauszahlung2027": 9949,
     "erstattungOderNachzahlung": 1864.07,
     "employmentIncome": 65382,
     "spouseIncome": 18346,
+    "gewerbeeinkuenfte": 3330,
     "summeEinkuenfte": 88752,
     "zuVersteuerndesEinkommen": 74297,
     "verspaetungszuschlag": 75,
     "nachzahlungszinsen": 16
+  },
+  "pageTypes": {
+    "festsetzung": "high_value",
+    "vorauszahlungen": "high_value",
+    "besteuerungsgrundlagen": "high_value",
+    "jahresvorauszahlungen": "orientation",
+    "rechtsbehelfsbelehrung": "low_value_legal"
   }
 }
