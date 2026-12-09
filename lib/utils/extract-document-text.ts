@@ -95,10 +95,10 @@ export type ExtractDocumentTextOptions = {
   pagesPerChunk?: number;
 };
 
-/** Pages per background job on Render Starter (env override). */
+/** Pages per background job on Render Starter (env override). Default 1 = reliable resume. */
 export const OCR_PAGES_PER_CHUNK = Math.min(
   4,
-  Math.max(1, Number(process.env.OCR_PAGES_PER_CHUNK || 2))
+  Math.max(1, Number(process.env.OCR_PAGES_PER_CHUNK || 1))
 );
 
 /** Formats TaxDoc tries to read (Hilfsmittel — not every exotic scan). */
@@ -529,6 +529,12 @@ async function tryPdfScanOcr(
     let pagesThisRun = 0;
     const budget = chunkSize > 0 ? chunkSize : Number.POSITIVE_INFINITY;
 
+    await report({
+      phase: state.stage === 'jpeg' ? 'jpeg_ocr' : 'raster_ocr',
+      page: Math.max(1, state.nextPage),
+      pageCount: Math.max(state.pageCount, 1),
+    });
+
     await withOcrWorker(async (recognize) => {
       // --- Stage: embedded JPEG OCR (document order) ---
       while (state.stage === 'jpeg' && pagesThisRun < budget) {
@@ -622,6 +628,13 @@ async function tryPdfScanOcr(
         for (let i = 0; i < remaining; i++) {
           pageNums.push(state.nextPage + i);
         }
+
+        // Heartbeat BEFORE rasterize — otherwise soft/stale timers fire with no progress
+        await report({
+          phase: 'raster_ocr',
+          page: pageNums[0] || state.nextPage,
+          pageCount: Math.max(state.pageCount, maxPage),
+        });
 
         const raster = await rasterizePdfPagesForOcr(buffer, {
           maxPages: PDF_SCAN_OCR_MAX_PAGES,

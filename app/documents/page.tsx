@@ -719,8 +719,18 @@ export default function DocumentsPage() {
                               </span>
                             ) : null}
                             {doc.extractionStatus === "failed" ? (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-red-100 dark:bg-red-900/30 text-red-800 dark:text-red-300 text-xs rounded">
-                                Analyse fehlgeschlagen
+                              <span
+                                className="inline-flex items-center gap-1 px-2 py-0.5 bg-red-100 dark:bg-red-900/30 text-red-800 dark:text-red-300 text-xs rounded max-w-full"
+                                title={
+                                  doc.processing?.errorDe ||
+                                  "Analyse fehlgeschlagen"
+                                }
+                              >
+                                {doc.processing?.errorDe
+                                  ? doc.processing.errorDe.length > 72
+                                    ? `${doc.processing.errorDe.slice(0, 72)}…`
+                                    : doc.processing.errorDe
+                                  : "Analyse fehlgeschlagen"}
                               </span>
                             ) : null}
                             {doc.extractionStatus === "no_text" ||

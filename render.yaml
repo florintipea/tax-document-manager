@@ -85,11 +85,21 @@ services:
         value: "true"
       # Cap pages + lower raster scale so Bescheid OCR finishes under hard timeout on Starter.
       - key: PDF_SCAN_OCR_MAX_PAGES
-        value: "8"
+        value: "12"
       - key: PDF_SCAN_OCR_SCALE
-        value: "1.15"
+        value: "1.0"
+      # 1 page per job — reliable resume on Starter; soft timeout never fails mid-OCR.
+      - key: OCR_PAGES_PER_CHUNK
+        value: "1"
+      - key: ANALYSIS_CHUNK_TIMEOUT_MS
+        value: "180000"
       - key: ANALYSIS_HARD_TIMEOUT_MS
-        value: "240000"
+        value: "300000"
+      - key: ANALYSIS_ABSOLUTE_MAX_MS
+        value: "1200000"
+      # Same secret as cron jobs — required for OCR continue self-calls
+      - key: CRON_SECRET
+        sync: false
 
   # Drain stuck OCR jobs every 2 minutes (DB flag + worker; unblocks infinite „OCR läuft“)
   - type: cron

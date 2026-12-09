@@ -57,7 +57,7 @@ type Props = {
 
 /** Replaces the old opaque toast: "Kein zuverlässiger Bescheid-Text erkannt (Scan ohne Textschicht?)…" */
 const SCAN_FALLBACK_DE =
-  'PDF/Foto ohne lesbaren Text. TaxDoc versucht OCR automatisch (alle Seiten). Falls weiterhin leer: Render OCR_ENABLED=true + PDF_SCAN_OCR_ENABLED=true prüfen, Text-PDF nutzen, oder scharfes JPG/PNG vom Handy hochladen — dann erneut versuchen.';
+  'Kein verwertbarer Bescheid-Text. Unter Dokumente „Erneut analysieren“ tippen (OCR läuft seitenweise). Alternativ: kleineres Scan-PDF, Text-PDF oder scharfes Handy-Foto (JPG/PNG). Große Scans (~4 MB, viele Seiten) brauchen oft mehrere Minuten.';
 
 export function PriorElsterUploadPanel({
   year,
@@ -139,7 +139,9 @@ export function PriorElsterUploadPanel({
           preview = upData.bescheidImportPreview as BescheidClientPreview;
         } else if (upData.analysisPending || ids[0]) {
           const polled = await pollDocumentAnalysis(ids[0], {
-            timeoutMs: 180_000,
+            timeoutMs: 300_000,
+            absoluteTimeoutMs: 1_080_000,
+            retriggerAfterMs: 45_000,
             onProgress: (msg) => setProgressDe(msg),
           });
           if (polled.bescheidImportPreview?.detected) {
@@ -180,11 +182,13 @@ export function PriorElsterUploadPanel({
       } catch (err) {
         const aborted =
           err instanceof DOMException && err.name === 'AbortError';
+        const raw =
+          err instanceof Error ? err.message : 'Upload fehlgeschlagen';
         const msg = aborted
-          ? 'Zeitüberschreitung beim Upload (Server antwortet nicht). Bitte später erneut versuchen — bei großen Scan-PDFs oft 1–3 Min. OCR.'
-          : err instanceof Error
-            ? err.message
-            : 'Upload fehlgeschlagen';
+          ? 'Zeitüberschreitung. Große Scan-PDFs brauchen oft 5–15 Min. OCR (Seite für Seite). Datei ist gespeichert — unter Dokumente Fortschritt prüfen oder „Erneut analysieren“.'
+          : /fehlgeschlagen|Zeitüberschreitung|OCR/i.test(raw)
+            ? `${raw} — Datei ist gespeichert. Unter Dokumente „Erneut analysieren“ tippen.`
+            : raw;
         setReadErrorDe(msg);
         toast.error(msg);
         setPhase('idle');

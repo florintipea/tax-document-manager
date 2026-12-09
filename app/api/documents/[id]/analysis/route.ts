@@ -104,11 +104,16 @@ export async function GET(
         (processing?.pagesDone != null || Boolean(processing?.heartbeatAt));
       const hasPartialPages =
         typeof processing?.pagesDone === 'number' && processing.pagesDone > 0;
+      // Soft: never fail while this process still holds the OCR lock.
+      // Absolute max always wins; hard timeout only when silent + no partial.
       const shouldFail =
         age >= ANALYSIS_ABSOLUTE_MAX_MS ||
-        (age >= ANALYSIS_HARD_TIMEOUT_MS && !progressing && !hasPartialPages);
+        (age >= ANALYSIS_HARD_TIMEOUT_MS &&
+          !progressing &&
+          !hasPartialPages &&
+          !isAnalysisInFlight(document.id));
 
-      if (shouldFail && !isAnalysisInFlight(document.id)) {
+      if (shouldFail) {
         processing = await markAnalysisFailed(
           document.id,
           extractedData,

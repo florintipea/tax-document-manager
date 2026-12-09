@@ -26,9 +26,13 @@ export const ANALYSIS_HARD_TIMEOUT_MS = Number(
   process.env.ANALYSIS_HARD_TIMEOUT_MS || 240_000
 );
 
-/** Per chunk invocation (1–2 pages) — must finish under Render request limits. */
+/**
+ * Soft budget per chunk invocation (1 page preferred).
+ * On timeout we do NOT fail — we keep processing + resume later.
+ * Only absolute/stale guards mark failed.
+ */
 export const ANALYSIS_CHUNK_TIMEOUT_MS = Number(
-  process.env.ANALYSIS_CHUNK_TIMEOUT_MS || 110_000
+  process.env.ANALYSIS_CHUNK_TIMEOUT_MS || 180_000
 );
 
 /** Absolute max wall time even with progress (runaway guard). Default 20 min. */
@@ -124,7 +128,6 @@ export async function failStaleProcessingDocuments(options?: {
   const failedIds: string[] = [];
 
   for (const doc of candidates) {
-    if (inFlight.has(doc.id)) continue;
     const proc = readProcessingState(doc.extractedData);
     const startedMs = proc?.startedAt
       ? Date.parse(proc.startedAt)
@@ -139,6 +142,23 @@ export async function failStaleProcessingDocuments(options?: {
       ? now - heartbeatMs
       : sinceUpdate;
 
+    // Absolute runaway guard even with progress / in-flight lock
+    const absoluteExpired = totalAge >= ANALYSIS_ABSOLUTE_MAX_MS;
+    if (absoluteExpired) {
+      inFlight.delete(doc.id);
+      await markAnalysisFailed(
+        doc.id,
+        doc.extractedData,
+        ANALYSIS_TIMEOUT_ERROR_DE,
+        proc?.startedAt
+      );
+      failedIds.push(doc.id);
+      continue;
+    }
+
+    // Live worker in this process — leave alone (unless absolute, handled above)
+    if (inFlight.has(doc.id)) continue;
+
     // Chunked OCR: fresh heartbeat + page progress → keep going (past 4 min OK)
     const progressing =
       (proc?.phase === 'ocr' ||
@@ -147,8 +167,6 @@ export async function failStaleProcessingDocuments(options?: {
       sinceHeartbeat < ANALYSIS_STALE_MS * 2 &&
       (proc.pagesDone != null || Boolean(proc.heartbeatAt));
 
-    // Absolute runaway guard even with progress
-    const absoluteExpired = totalAge >= ANALYSIS_ABSOLUTE_MAX_MS;
     // Hard wall only when NOT progressing
     const hardTimedOut = totalAge >= olderThanMs && !progressing;
     // Never started / stuck in queued without heartbeats
@@ -161,7 +179,7 @@ export async function failStaleProcessingDocuments(options?: {
         proc?.phase === 'preview') &&
       sinceHeartbeat >= ANALYSIS_STALE_MS * 2;
 
-    if (!absoluteExpired && !hardTimedOut && !neverStarted && !workerSilent) {
+    if (!hardTimedOut && !neverStarted && !workerSilent) {
       continue;
     }
 
@@ -257,8 +275,9 @@ export async function buildProcessOptionsForUser(
 }
 
 /**
- * Process one document chunk with in-process lock + per-chunk timeout.
- * Returns `continue` when more OCR pages remain (auto-schedules next chunk).
+ * Process one document chunk with in-process lock + soft per-chunk budget.
+ * Soft timeout never marks failed (that was killing page-1 OCR on Render).
+ * inFlight stays until work settles so continue-jobs cannot overlap → OOM.
  */
 export async function runDocumentAnalysisJob(
   documentId: string,
@@ -267,8 +286,18 @@ export async function runDocumentAnalysisJob(
   if (inFlight.has(documentId)) return 'skipped';
   inFlight.add(documentId);
   let timedOut = false;
+  let releaseLockEarly = true;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
+    const existing = await db.document.findUnique({
+      where: { id: documentId },
+      select: { extractionStatus: true },
+    });
+    // Continue-jobs must not re-OCR finished / failed docs
+    if (!existing || existing.extractionStatus !== 'processing') {
+      return 'skipped';
+    }
+
     const options = opts || (await loadOptionsForDocument(documentId));
     if (!options) return 'failed';
 
@@ -277,60 +306,111 @@ export async function runDocumentAnalysisJob(
     const work: Promise<WorkOutcome> = processUploadedDocument(
       documentId,
       options
-    ).then((r) => (r.status === 'continue' ? 'continue' : 'done'));
+    )
+      .then((r) => (r.status === 'continue' ? 'continue' : 'done'))
+      .catch((err) => {
+        console.error('Analysis work error:', documentId, err);
+        return 'failed' as const;
+      });
     const timeout = new Promise<WorkOutcome>((resolve) => {
       timer = setTimeout(() => {
         timedOut = true;
-        resolve('failed');
+        resolve('continue'); // soft — resume later, do not fail
       }, timeoutMs);
     });
 
     const result = await Promise.race([work, timeout]);
     if (timer) clearTimeout(timer);
 
-    if (timedOut || result === 'failed') {
+    if (timedOut) {
+      // Keep lock until the slow chunk finishes so cron/self-call cannot
+      // start a second tesseract worker on the same 512MB box.
+      releaseLockEarly = false;
       try {
         const doc = await db.document.findUnique({
           where: { id: documentId },
           select: { extractedData: true, extractionStatus: true },
         });
-        // If partial OCR was saved, leave as processing so resume can continue
-        const proc = readProcessingState(doc?.extractedData);
-        const hasPartialProgress =
-          proc?.phase === 'ocr' &&
-          typeof proc.pagesDone === 'number' &&
-          proc.pagesDone > 0;
-        if (doc?.extractionStatus === 'processing' && !hasPartialProgress) {
-          await markAnalysisFailed(
-            documentId,
-            doc.extractedData,
-            ANALYSIS_TIMEOUT_ERROR_DE
-          );
-        } else if (hasPartialProgress) {
-          // Schedule another attempt from saved cursor
-          scheduleChunkContinuation(documentId, options, 1_500);
-          void work.catch(() => undefined);
-          return 'continue';
+        if (doc?.extractionStatus === 'processing') {
+          const proc = readProcessingState(doc.extractedData);
+          const msg =
+            proc?.pagesDone != null && proc?.pagesTotal != null
+              ? `OCR dauert länger — Seite ${proc.pagesDone} von ${proc.pagesTotal} (wird fortgesetzt)…`
+              : 'OCR dauert länger als erwartet — Job bleibt aktiv und wird fortgesetzt…';
+          const root = parseRoot(doc.extractedData);
+          await db.document.update({
+            where: { id: documentId },
+            data: {
+              extractionStatus: 'processing',
+              extractedData: JSON.stringify({
+                ...root,
+                processing: {
+                  phase: proc?.phase || 'ocr',
+                  messageDe: msg,
+                  pagesDone: proc?.pagesDone,
+                  pagesTotal: proc?.pagesTotal,
+                  startedAt: proc?.startedAt || new Date().toISOString(),
+                  heartbeatAt: new Date().toISOString(),
+                } satisfies UploadProcessingState,
+              }),
+              tags: JSON.stringify([msg]),
+            },
+          });
         }
       } catch (err) {
-        console.error('Hard timeout mark failed:', documentId, err);
+        console.warn('Soft-timeout heartbeat failed:', documentId, err);
       }
-      void work.catch(() => undefined);
-      return 'failed';
+
+      void work
+        .then((outcome) => {
+          if (outcome === 'continue') {
+            scheduleChunkContinuation(documentId, options, 800);
+          } else if (outcome === 'failed') {
+            console.warn('OCR chunk failed after soft timeout:', documentId);
+          }
+        })
+        .finally(() => {
+          inFlight.delete(documentId);
+        });
+      // Durable backup if work hung without resolving (cron / self-call every ~2 min also helps)
+      scheduleHttpDrainOnly(documentId, Math.max(30_000, Math.min(timeoutMs, 90_000)));
+      return 'continue';
     }
 
     if (result === 'continue') {
       scheduleChunkContinuation(documentId, options, 400);
       return 'continue';
     }
+    if (result === 'failed') return 'failed';
     return 'done';
   } catch (err) {
     console.error('Analysis job failed:', documentId, err);
     return 'failed';
   } finally {
     if (timer) clearTimeout(timer);
-    inFlight.delete(documentId);
+    if (releaseLockEarly) inFlight.delete(documentId);
   }
+}
+
+function scheduleHttpDrainOnly(documentId: string, delayMs: number) {
+  const base = (process.env.APP_URL || process.env.NEXTAUTH_URL || '').replace(
+    /\/$/,
+    ''
+  );
+  const secret = process.env.CRON_SECRET || process.env.ADMIN_CRON_SECRET;
+  if (!base || !secret) return;
+  setTimeout(() => {
+    void fetch(`${base}/api/documents/process-pending`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${secret}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ documentIds: [documentId], limit: 1 }),
+    }).catch((err) =>
+      console.warn('OCR drain self-call failed (non-fatal):', err)
+    );
+  }, delayMs);
 }
 
 function scheduleChunkContinuation(
@@ -344,25 +424,7 @@ function scheduleChunkContinuation(
     );
   }, delayMs);
 
-  const base = (process.env.APP_URL || process.env.NEXTAUTH_URL || '').replace(
-    /\/$/,
-    ''
-  );
-  const secret = process.env.CRON_SECRET || process.env.ADMIN_CRON_SECRET;
-  if (base && secret) {
-    setTimeout(() => {
-      void fetch(`${base}/api/documents/process-pending`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${secret}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ documentIds: [documentId], limit: 1 }),
-      }).catch((err) =>
-        console.warn('OCR continue self-call failed (non-fatal):', err)
-      );
-    }, Math.max(delayMs + 2_000, 3_000));
-  }
+  scheduleHttpDrainOnly(documentId, Math.max(delayMs + 2_000, 3_000));
 }
 
 async function loadOptionsForDocument(

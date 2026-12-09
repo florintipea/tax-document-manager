@@ -140,32 +140,39 @@ export async function pollDocumentAnalysis(
     const idleMs = Date.now() - lastProgressAt;
     const wallMs = Date.now() - started;
 
-    // Only re-queue when stalled with no page progress (don't wipe a live chunk)
-    if (
-      !retriggered &&
-      idleMs >= retriggerAfterMs &&
-      (pagesDone == null || pagesDone === 0)
-    ) {
+    // Re-kick when stalled. Prefer session-auth process-pending (resumes cursor)
+    // over analysis POST which only helps when the worker truly died.
+    const shouldKick =
+      (!retriggered &&
+        idleMs >= retriggerAfterMs &&
+        (pagesDone == null || pagesDone === 0)) ||
+      (!retriggered &&
+        idleMs >= retriggerAfterMs * 2 &&
+        pagesDone != null &&
+        pagesDone > 0);
+
+    if (shouldKick) {
       retriggered = true;
-      options.onProgress?.(
-        'Hintergrund-Analyse hängt? Starte erneut…',
-        data
-      );
-      void fetch(`/api/documents/${documentId}/analysis`, {
+      const kickMsg =
+        pagesDone != null && pagesDone > 0
+          ? pageLabel
+            ? `OCR fortsetzen (${pageLabel})…`
+            : 'OCR fortsetzen…'
+          : 'Hintergrund-Analyse hängt? Starte erneut…';
+      options.onProgress?.(kickMsg, data);
+      void fetch('/api/documents/process-pending', {
         method: 'POST',
-      }).catch(() => undefined);
-    } else if (!retriggered && idleMs >= retriggerAfterMs * 2 && pagesDone != null && pagesDone > 0) {
-      // Stalled mid-document: resume from partial (POST preserves ocrPartial)
-      retriggered = true;
-      options.onProgress?.(
-        pageLabel
-          ? `OCR fortsetzen (${pageLabel})…`
-          : 'OCR fortsetzen…',
-        data
-      );
-      void fetch(`/api/documents/${documentId}/analysis`, {
-        method: 'POST',
-      }).catch(() => undefined);
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ documentIds: [documentId], limit: 1 }),
+      })
+        .then((r) => {
+          if (r.ok) return;
+          // Fallback: re-queue analysis (preserves ocrPartial when present)
+          return fetch(`/api/documents/${documentId}/analysis`, {
+            method: 'POST',
+          });
+        })
+        .catch(() => undefined);
     }
 
     if (idleMs >= idleTimeoutMs) {
