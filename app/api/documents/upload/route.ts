@@ -37,6 +37,10 @@ import {
   type UploadProcessingState,
 } from "@/lib/documents/process-uploaded-document";
 import { scheduleBackgroundAnalysis } from "@/lib/documents/analysis-queue";
+import {
+  extractYearReliable,
+  provisionalYearForStorage,
+} from "@/lib/documents/extract-year";
 
 /** Allow long background OCR after the quick HTTP ack (platform-dependent). */
 export const maxDuration = 300;
@@ -255,12 +259,14 @@ export async function POST(request: NextRequest) {
         const relevanceFields = taxRelevancePersistFields(relevance);
 
         const startedAt = new Date().toISOString();
+        const yearHint = extractYearReliable(file.name);
+        const stubYear = provisionalYearForStorage(yearHint);
         const processing: UploadProcessingState = {
           phase: "queued",
           messageDe:
             language === "de"
-              ? "Datei gespeichert — OCR/Analyse starten gleich im Hintergrund…"
-              : "File saved — analysis starting in background…",
+              ? "Datei gespeichert — OCR/Analyse starten seitenweise im Hintergrund…"
+              : "File saved — page-chunked analysis starting in background…",
           startedAt,
         };
 
@@ -268,12 +274,13 @@ export async function POST(request: NextRequest) {
           isTaxRelevant: relevanceFields.isTaxRelevant,
           category: categoryGuess,
           taxCategory: taxCategoryGuess,
-          year: new Date().getFullYear(),
+          year: stubYear,
+          yearNeedsReview: yearHint.needsReview,
           confidence: 0.3,
           suggestions: [
             language === "de"
-              ? "Analyse läuft im Hintergrund (OCR kann bei mehrseitigen Scans 1–3 Min. dauern)."
-              : "Background analysis in progress.",
+              ? "Analyse läuft im Hintergrund (mehrseitige Scans: Seite für Seite, Fortschritt in der Liste)."
+              : "Background analysis in progress (multi-page scans run page by page).",
           ],
           extractionStatus: "processing",
           extractedData: {
@@ -293,7 +300,7 @@ export async function POST(request: NextRequest) {
             fileSize: file.size,
             fileHash,
             mimeType: storedMimeType,
-            year: new Date().getFullYear(),
+            year: stubYear,
             date: new Date(),
             isTaxRelevant: relevanceFields.isTaxRelevant,
             taxRelevantStatus: relevanceFields.taxRelevantStatus,
@@ -376,8 +383,8 @@ export async function POST(request: NextRequest) {
       hasContentDuplicates: false,
       extractionNoteDe:
         language === "de"
-          ? "Upload OK — Texterkennung/Analyse laufen im Hintergrund. Bitte kurz warten (mehrseitige Bescheide: oft 1–3 Min.)."
-          : "Upload OK — analysis running in background.",
+          ? "Upload OK — Texterkennung läuft seitenweise im Hintergrund (Fortschritt: Seite X von Y). Bei großen Scans einfach in der Liste belassen oder „Erneut analysieren“ tippen — der Upload ist gespeichert."
+          : "Upload OK — page-chunked analysis running in background.",
       analysisPending: true,
       analysisPendingIds: jobIds,
       bescheidImportPreviews: [],

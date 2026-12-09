@@ -138,21 +138,29 @@ export type PdfPageRaster = {
 /**
  * Rasterize PDF pages for OCR when there is no text layer and no embedded JPEGs.
  * Low scale + page cap — intended for Bescheid scans on constrained hosts.
+ * Pass `pages` (1-based) to rasterize only a chunk (durable multi-invocation OCR).
  */
 export async function rasterizePdfPagesForOcr(
   buffer: Buffer,
-  options: { maxPages?: number; scale?: number } = {}
+  options: { maxPages?: number; scale?: number; pages?: number[] } = {}
 ): Promise<{ pages: PdfPageRaster[]; pageCount: number }> {
   ensurePdfWorker();
   const maxPages = Math.min(
     Math.max(1, options.maxPages ?? 8),
     HARD_PAGE_CAP
   );
-  const scale = options.scale ?? 1.15;
+  const scale = options.scale ?? 1.0;
   const parser = new PDFParse({ data: buffer });
   try {
+    const pageList = (options.pages || [])
+      .filter((n) => Number.isFinite(n) && n >= 1)
+      .map((n) => Math.floor(n))
+      .filter((n, i, arr) => arr.indexOf(n) === i)
+      .slice(0, maxPages);
     const shot = await parser.getScreenshot({
-      first: maxPages,
+      ...(pageList.length
+        ? { partial: pageList }
+        : { first: maxPages }),
       scale,
       imageBuffer: true,
       imageDataUrl: false,

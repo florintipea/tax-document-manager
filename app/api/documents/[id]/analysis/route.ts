@@ -8,6 +8,7 @@ import {
   readProcessingState,
 } from '@/lib/documents/process-uploaded-document';
 import {
+  ANALYSIS_ABSOLUTE_MAX_MS,
   ANALYSIS_HARD_TIMEOUT_MS,
   ANALYSIS_STALE_MS,
   ANALYSIS_TIMEOUT_ERROR_DE,
@@ -16,6 +17,10 @@ import {
   markAnalysisFailed,
   scheduleBackgroundAnalysis,
 } from '@/lib/documents/analysis-queue';
+import {
+  ocrPartialMessageDe,
+  readOcrPartial,
+} from '@/lib/documents/ocr-partial';
 
 export const maxDuration = 60;
 
@@ -79,8 +84,7 @@ export async function GET(
     let processing = readProcessingState(extractedData);
     let status = document.extractionStatus || null;
 
-    // Auto-fail infinite „OCR läuft“ after hard timeout; otherwise re-kick
-    // silent workers (no CRON_SECRET required — poll itself is durable).
+    // Auto-fail only when silent / runaway — progressing chunked OCR may exceed 4 min.
     if (status === 'processing') {
       const startedMs = processing?.startedAt
         ? Date.parse(processing.startedAt)
@@ -89,7 +93,22 @@ export async function GET(
         Date.now() -
         (Number.isFinite(startedMs) ? startedMs : document.createdAt.getTime());
       const sinceUpdate = Date.now() - document.updatedAt.getTime();
-      if (age >= ANALYSIS_HARD_TIMEOUT_MS) {
+      const heartbeatMs = processing?.heartbeatAt
+        ? Date.parse(processing.heartbeatAt)
+        : NaN;
+      const sinceHeartbeat = Number.isFinite(heartbeatMs)
+        ? Date.now() - heartbeatMs
+        : sinceUpdate;
+      const progressing =
+        sinceHeartbeat < ANALYSIS_STALE_MS * 2 &&
+        (processing?.pagesDone != null || Boolean(processing?.heartbeatAt));
+      const hasPartialPages =
+        typeof processing?.pagesDone === 'number' && processing.pagesDone > 0;
+      const shouldFail =
+        age >= ANALYSIS_ABSOLUTE_MAX_MS ||
+        (age >= ANALYSIS_HARD_TIMEOUT_MS && !progressing && !hasPartialPages);
+
+      if (shouldFail && !isAnalysisInFlight(document.id)) {
         processing = await markAnalysisFailed(
           document.id,
           extractedData,
@@ -117,6 +136,7 @@ export async function GET(
         sinceUpdate >= ANALYSIS_STALE_MS &&
         age >= ANALYSIS_STALE_MS
       ) {
+        // Silent worker: re-kick (resumes from ocrPartial if present)
         void buildProcessOptionsForUser(userId)
           .then((opts) => scheduleBackgroundAnalysis([document.id], opts))
           .catch((err) =>
@@ -163,7 +183,7 @@ export async function GET(
 
     const pageMsg =
       processing?.pagesDone != null && processing?.pagesTotal != null
-        ? `Seite ${processing.pagesDone}/${processing.pagesTotal}`
+        ? `Seite ${processing.pagesDone} von ${processing.pagesTotal}`
         : null;
 
     return NextResponse.json({
@@ -229,13 +249,6 @@ export async function POST(
     }
 
     const startedAt = new Date().toISOString();
-    const processing = {
-      phase: 'queued' as const,
-      messageDe:
-        'Erneute Analyse gestartet — OCR läuft im Hintergrund (meist unter 2 Min.)…',
-      startedAt,
-      heartbeatAt: startedAt,
-    };
     let root: Record<string, unknown> = {};
     try {
       const parsed =
@@ -248,12 +261,48 @@ export async function POST(
     } catch {
       root = {};
     }
+
+    // Resume from last OCR page when partial text exists (do not wipe progress)
+    const existingPartial = readOcrPartial(root);
+    const canResume =
+      existingPartial &&
+      existingPartial.stage !== 'done' &&
+      (existingPartial.pages.length > 0 || existingPartial.nextPage > 1);
+
+    const processing = {
+      phase: 'queued' as const,
+      messageDe: canResume
+        ? `Analyse fortgesetzt ab Seite ${existingPartial!.nextPage} von ${existingPartial!.pageCount}…`
+        : 'Erneute Analyse gestartet — OCR läuft seitenweise im Hintergrund…',
+      startedAt,
+      heartbeatAt: startedAt,
+      pagesDone: canResume
+        ? Math.max(0, existingPartial!.nextPage - 1)
+        : undefined,
+      pagesTotal: canResume ? existingPartial!.pageCount : undefined,
+    };
+
+    // Fresh start only when no useful partial — clear cursor
+    if (!canResume && root.ocrPartial) {
+      delete root.ocrPartial;
+    }
+
     await db.document.update({
       where: { id: document.id },
       data: {
         extractionStatus: 'processing',
-        extractedData: JSON.stringify({ ...root, processing }),
-        tags: JSON.stringify([processing.messageDe]),
+        extractedData: JSON.stringify({
+          ...root,
+          ...(canResume && existingPartial
+            ? { ocrPartial: existingPartial }
+            : {}),
+          processing,
+        }),
+        tags: JSON.stringify([
+          canResume && existingPartial
+            ? ocrPartialMessageDe(existingPartial)
+            : processing.messageDe,
+        ]),
       },
     });
 
@@ -266,6 +315,7 @@ export async function POST(
       analysisPending: true,
       extractionStatus: 'processing',
       processing,
+      resumedFromPage: canResume ? existingPartial!.nextPage : null,
       messageDe: processing.messageDe,
     });
   } catch (error) {

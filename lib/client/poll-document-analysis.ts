@@ -1,5 +1,6 @@
 /**
  * Client helper: wait for background OCR/analysis after quick upload ack.
+ * Progress-aware: keeps polling while Seite X von Y advances (chunked OCR).
  */
 
 export type AnalysisPollResult = {
@@ -22,20 +23,29 @@ export type AnalysisPollResult = {
 };
 
 export type PollDocumentAnalysisOptions = {
-  /** Max wait for background job (ms). Default 3 minutes. */
+  /**
+   * Max wait without page/heartbeat progress (ms).
+   * Clock resets when pagesDone advances. Default 4 minutes idle.
+   */
   timeoutMs?: number;
   /** Poll interval (ms). Default 2s. */
   intervalMs?: number;
   /** Called on each poll with latest status message. */
   onProgress?: (messageDe: string, data: AnalysisPollResult) => void;
-  /** If still processing after this long, POST re-run once (ms). Default 45s. */
+  /**
+   * If still processing with NO page progress after this long, POST re-run once.
+   * Default 60s. Skipped while pagesDone is advancing.
+   */
   retriggerAfterMs?: number;
+  /** Absolute max wall clock even with progress (ms). Default 18 minutes. */
+  absoluteTimeoutMs?: number;
   signal?: AbortSignal;
 };
 
 const DEFAULT_TIMEOUT_MS = 240_000;
 const DEFAULT_INTERVAL_MS = 2_000;
-const DEFAULT_RETRIGGER_MS = 40_000;
+const DEFAULT_RETRIGGER_MS = 60_000;
+const DEFAULT_ABSOLUTE_MS = 1_080_000;
 
 export async function fetchWithTimeout(
   input: RequestInfo | URL,
@@ -57,17 +67,27 @@ export async function fetchWithTimeout(
   }
 }
 
+function pageProgressLabel(data: AnalysisPollResult): string | null {
+  const d = data.processing?.pagesDone;
+  const t = data.processing?.pagesTotal;
+  if (d != null && t != null) return `Seite ${d} von ${t}`;
+  return null;
+}
+
 export async function pollDocumentAnalysis(
   documentId: string,
   options: PollDocumentAnalysisOptions = {}
 ): Promise<AnalysisPollResult> {
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const idleTimeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const intervalMs = options.intervalMs ?? DEFAULT_INTERVAL_MS;
   const retriggerAfterMs = options.retriggerAfterMs ?? DEFAULT_RETRIGGER_MS;
+  const absoluteTimeoutMs = options.absoluteTimeoutMs ?? DEFAULT_ABSOLUTE_MS;
   const started = Date.now();
+  let lastProgressAt = Date.now();
+  let lastPagesDone = -1;
   let retriggered = false;
 
-  while (Date.now() - started < timeoutMs) {
+  while (Date.now() - started < absoluteTimeoutMs) {
     if (options.signal?.aborted) {
       throw new DOMException('Aborted', 'AbortError');
     }
@@ -84,10 +104,25 @@ export async function pollDocumentAnalysis(
       );
     }
 
+    const pagesDone = data.processing?.pagesDone;
+    if (typeof pagesDone === 'number' && pagesDone !== lastPagesDone) {
+      lastPagesDone = pagesDone;
+      lastProgressAt = Date.now();
+      // Progressing — allow another retrigger later if it stalls again
+      retriggered = false;
+    } else if (data.processing?.phase === 'analyze' || data.processing?.phase === 'preview') {
+      lastProgressAt = Date.now();
+    }
+
+    const pageLabel = pageProgressLabel(data);
     const message =
       data.processing?.messageDe ||
       data.messageDe ||
-      (data.ready ? 'Fertig' : 'Analyse läuft…');
+      (data.ready
+        ? 'Fertig'
+        : pageLabel
+          ? `Analyse läuft… ${pageLabel}`
+          : 'Analyse läuft…');
     options.onProgress?.(message, data);
 
     if (data.ready) {
@@ -102,17 +137,49 @@ export async function pollDocumentAnalysis(
       );
     }
 
-    const elapsed = Date.now() - started;
-    if (!retriggered && elapsed >= retriggerAfterMs) {
+    const idleMs = Date.now() - lastProgressAt;
+    const wallMs = Date.now() - started;
+
+    // Only re-queue when stalled with no page progress (don't wipe a live chunk)
+    if (
+      !retriggered &&
+      idleMs >= retriggerAfterMs &&
+      (pagesDone == null || pagesDone === 0)
+    ) {
       retriggered = true;
       options.onProgress?.(
         'Hintergrund-Analyse hängt? Starte erneut…',
         data
       );
-      // Fire-and-forget re-queue (POST schedules background OCR; does not block)
       void fetch(`/api/documents/${documentId}/analysis`, {
         method: 'POST',
       }).catch(() => undefined);
+    } else if (!retriggered && idleMs >= retriggerAfterMs * 2 && pagesDone != null && pagesDone > 0) {
+      // Stalled mid-document: resume from partial (POST preserves ocrPartial)
+      retriggered = true;
+      options.onProgress?.(
+        pageLabel
+          ? `OCR fortsetzen (${pageLabel})…`
+          : 'OCR fortsetzen…',
+        data
+      );
+      void fetch(`/api/documents/${documentId}/analysis`, {
+        method: 'POST',
+      }).catch(() => undefined);
+    }
+
+    if (idleMs >= idleTimeoutMs) {
+      throw new Error(
+        'Zeitüberschreitung: OCR/Analyse dauert zu lange (mehrseitige Scans). Bitte in der Liste „Erneut analysieren“ tippen — der Upload ist gespeichert.'
+      );
+    }
+
+    // Soft nudge in UI while still within absolute budget
+    if (wallMs > idleTimeoutMs && pageLabel) {
+      options.onProgress?.(
+        `Noch aktiv: ${pageLabel} (seitenweise OCR)…`,
+        data
+      );
     }
 
     await new Promise((r) => setTimeout(r, intervalMs));

@@ -9,13 +9,20 @@ import {
   rasterizePdfPagesForOcr,
   type PdfPageText,
 } from '@/lib/utils/pdf';
-import { preprocessImageForOcr } from '@/lib/utils/ocr-preprocess';
+import {
+  isNearlyBlankImage,
+  preprocessImageForOcr,
+} from '@/lib/utils/ocr-preprocess';
 import {
   hasBescheidAmountLabels,
   isLegalBoilerplatePageText,
   isWeakPdfTextLayer,
   normalizeOcrBescheidText,
 } from '@/lib/utils/ocr-text-normalize';
+import {
+  compactOcrPartialForStore,
+  type OcrPartialState,
+} from '@/lib/documents/ocr-partial';
 
 /** Meaningful text threshold — whitespace-only / tiny extracts count as scan. */
 export const MIN_PDF_TEXT_CHARS = 40;
@@ -61,6 +68,13 @@ export interface ExtractDocumentTextResult {
   truncatedByChars?: boolean;
   /** Machine-readable note for UI / suggestions */
   note?: ExtractionNote;
+  /**
+   * When pagesPerChunk is set: false means more pages remain — persist ocrPartial
+   * and schedule another job invocation.
+   */
+  complete?: boolean;
+  /** Durable cursor for multi-invocation OCR */
+  ocrPartial?: OcrPartialState;
 }
 
 /** Optional progress for long multi-page scan OCR (Bescheid). */
@@ -72,7 +86,20 @@ export type ExtractProgress = {
 
 export type ExtractDocumentTextOptions = {
   onProgress?: (progress: ExtractProgress) => void | Promise<void>;
+  /** Resume durable OCR from last saved cursor */
+  resume?: OcrPartialState | null;
+  /**
+   * Max pages to OCR in this invocation (1–2 recommended on Render).
+   * Omit / 0 = process all pages in one go (legacy).
+   */
+  pagesPerChunk?: number;
 };
+
+/** Pages per background job on Render Starter (env override). */
+export const OCR_PAGES_PER_CHUNK = Math.min(
+  4,
+  Math.max(1, Number(process.env.OCR_PAGES_PER_CHUNK || 2))
+);
 
 /** Formats TaxDoc tries to read (Hilfsmittel — not every exotic scan). */
 export const SUPPORTED_UPLOAD_FORMATS_DE =
@@ -254,14 +281,22 @@ function readZipEntry(buffer: Buffer, entry: ZipEntry): Buffer {
 
 /**
  * Max pages to preprocess+OCR from a scanned multi-page Bescheid PDF.
- * Default 8 — typical Einkommensteuerbescheid fit; keeps Render Starter under ~4 min.
+ * Default 12 — chunked jobs finish the rest across invocations.
  */
-const PDF_SCAN_OCR_MAX_PAGES = Number(process.env.PDF_SCAN_OCR_MAX_PAGES || 8);
+const PDF_SCAN_OCR_MAX_PAGES = Number(process.env.PDF_SCAN_OCR_MAX_PAGES || 12);
 
-/** Raster scale (~DPI proxy). Lower = faster/less RAM. Default 1.15 (~85 DPI equiv feel). */
-const PDF_SCAN_OCR_SCALE = Number(process.env.PDF_SCAN_OCR_SCALE || 1.15);
+/** Raster scale (~DPI proxy). Lower = faster/less RAM. Default 1.0. */
+const PDF_SCAN_OCR_SCALE = Number(process.env.PDF_SCAN_OCR_SCALE || 1.0);
 
 type OcrRecognize = (buffer: Buffer) => Promise<string>;
+
+function letterCount(text: string): number {
+  return (text.match(/\p{L}/gu) || []).length;
+}
+
+function isNearlyBlankOcrText(text: string): boolean {
+  return letterCount(text) < 18;
+}
 
 /**
  * One tesseract worker for the whole PDF — preprocess each page first.
@@ -288,6 +323,9 @@ async function withOcrWorker<T>(
   }
   try {
     const recognize: OcrRecognize = async (buffer) => {
+      if (await isNearlyBlankImage(buffer)) {
+        return '';
+      }
       const { buffer: prepared } = await preprocessImageForOcr(buffer);
       const result = await worker.recognize(prepared);
       return normalizeOcrBescheidText((result.data.text || '').trim());
@@ -300,6 +338,69 @@ async function withOcrWorker<T>(
 
 async function extractImageOcr(buffer: Buffer): Promise<string> {
   return withOcrWorker((recognize) => recognize(buffer));
+}
+
+function finishOcrResult(
+  pages: PdfPageText[],
+  pageCountHint: number,
+  note: ExtractionNote = 'ok'
+): ExtractDocumentTextResult {
+  const text = pages.map((p) => p.text).join('\n\n').trim();
+  const pageCount = Math.max(pageCountHint, pages.length);
+  if (!text) {
+    return {
+      text: '',
+      method: 'pdf_scan_ocr',
+      note: note === 'ok' ? 'pdf_no_text_or_scan' : note,
+      pageCount,
+      pagesProcessed: 0,
+      complete: true,
+      ocrPartial: {
+        version: 1,
+        stage: 'done',
+        pageCount,
+        nextPage: pageCount + 1,
+        pages: [],
+        foundAmounts: false,
+      },
+    };
+  }
+  return {
+    text,
+    method: 'pdf_scan_ocr',
+    note,
+    pages,
+    pageCount,
+    pagesProcessed: pages.length,
+    truncatedByPages: pageCount > pages.length,
+    complete: true,
+    ocrPartial: {
+      version: 1,
+      stage: 'done',
+      pageCount,
+      nextPage: pageCount + 1,
+      pages,
+      foundAmounts: hasBescheidAmountLabels(text),
+    },
+  };
+}
+
+function incompleteOcrResult(
+  partial: OcrPartialState
+): ExtractDocumentTextResult {
+  const compact = compactOcrPartialForStore(partial);
+  const text = compact.pages.map((p) => p.text).join('\n\n').trim();
+  return {
+    text,
+    method: 'pdf_scan_ocr',
+    note: 'ok',
+    pages: compact.pages,
+    pageCount: compact.pageCount,
+    pagesProcessed: compact.pages.length,
+    truncatedByPages: true,
+    complete: false,
+    ocrPartial: compact,
+  };
 }
 
 /**
@@ -369,10 +470,20 @@ async function tryPdfScanOcr(
   options?: ExtractDocumentTextOptions
 ): Promise<ExtractDocumentTextResult> {
   if (!isPdfScanOcrEnabled()) {
-    return { text: '', method: 'pdf', note: 'pdf_scan_ocr_disabled' };
+    return {
+      text: '',
+      method: 'pdf',
+      note: 'pdf_scan_ocr_disabled',
+      complete: true,
+    };
   }
   if (buffer.length > PDF_SCAN_OCR_MAX_PDF_BYTES) {
-    return { text: '', method: 'pdf', note: 'pdf_scan_ocr_skipped' };
+    return {
+      text: '',
+      method: 'pdf',
+      note: 'pdf_scan_ocr_skipped',
+      complete: true,
+    };
   }
 
   const report = async (progress: ExtractProgress) => {
@@ -383,145 +494,288 @@ async function tryPdfScanOcr(
     }
   };
 
+  const chunkSizeRaw = options?.pagesPerChunk;
+  const chunkSize =
+    chunkSizeRaw != null && chunkSizeRaw > 0
+      ? Math.min(4, Math.max(1, Math.floor(chunkSizeRaw)))
+      : 0; // 0 = all pages this invocation (legacy / tests)
+
   try {
-    const pages: PdfPageText[] = [];
-    let pageCountHint = 0;
-    const jpegs = extractEmbeddedJpegs(buffer);
+    const jpegs = extractEmbeddedJpegs(buffer, PDF_SCAN_OCR_MAX_PAGES);
+    let state: OcrPartialState =
+      options?.resume && options.resume.stage !== 'done'
+        ? {
+            ...options.resume,
+            pages: [...options.resume.pages],
+            jpegPagesBackup: options.resume.jpegPagesBackup
+              ? [...options.resume.jpegPagesBackup]
+              : undefined,
+          }
+        : {
+            version: 1,
+            stage: jpegs.length ? 'jpeg' : 'raster',
+            pageCount: jpegs.length || PDF_SCAN_OCR_MAX_PAGES,
+            nextPage: 1,
+            pages: [],
+            foundAmounts: false,
+            jpegCount: jpegs.length || undefined,
+          };
+
+    // Fresh start with no JPEGs → probe page count via one raster call later
+    if (!options?.resume && !jpegs.length) {
+      state.stage = 'raster';
+    }
+
+    let pagesThisRun = 0;
+    const budget = chunkSize > 0 ? chunkSize : Number.POSITIVE_INFINITY;
 
     await withOcrWorker(async (recognize) => {
-      // 1) Embedded JPEGs (DCTDecode scans) — cheapest path, document order
-      if (jpegs.length) {
-        pageCountHint = Math.max(pageCountHint, jpegs.length);
-        let pageNum = 1;
-        let jpegFoundAmounts = false;
-        let jpegAfterAmounts = 0;
-        for (const jpeg of jpegs) {
-          await report({
-            phase: 'jpeg_ocr',
-            page: pageNum,
-            pageCount: jpegs.length,
-          });
-          const pageText = await recognize(jpeg);
-          const trimmed = pageText.trim();
-          if (trimmed) {
-            if (jpegFoundAmounts && isLegalBoilerplatePageText(trimmed)) {
-              pageNum += 1;
-              continue;
-            }
-            pages.push({ page: pageNum, text: trimmed });
-            if (hasBescheidAmountLabels(trimmed)) jpegFoundAmounts = true;
-            if (
-              jpegFoundAmounts ||
-              hasBescheidAmountLabels(pages.map((p) => p.text).join('\n\n'))
-            ) {
-              jpegFoundAmounts = true;
-              jpegAfterAmounts += 1;
-              if (jpegAfterAmounts >= 2 && pages.length >= 2) {
-                break;
+      // --- Stage: embedded JPEG OCR (document order) ---
+      while (state.stage === 'jpeg' && pagesThisRun < budget) {
+        const jpegCount = jpegs.length;
+        state.pageCount = Math.max(state.pageCount, jpegCount);
+        state.jpegCount = jpegCount;
+        if (state.nextPage > jpegCount) {
+          // JPEG pass finished — decide raster fallback
+          if (jpegOcrInsufficientForBescheid(state.pages)) {
+            state.jpegPagesBackup = [...state.pages];
+            state.jpegFallback = true;
+            state.stage = 'raster';
+            state.nextPage = 1;
+            state.pages = [];
+            state.foundAmounts = false;
+          } else {
+            state.stage = 'done';
+          }
+          break;
+        }
+
+        const idx = state.nextPage - 1;
+        const jpeg = jpegs[idx];
+        await report({
+          phase: 'jpeg_ocr',
+          page: state.nextPage,
+          pageCount: jpegCount,
+        });
+        const pageText = await recognize(jpeg);
+        const trimmed = pageText.trim();
+        pagesThisRun += 1;
+        state.nextPage += 1;
+
+        if (trimmed && !isNearlyBlankOcrText(trimmed)) {
+          if (state.foundAmounts && isLegalBoilerplatePageText(trimmed)) {
+            // skip legal appendix after amounts
+          } else {
+            state.pages.push({ page: idx + 1, text: trimmed });
+            if (hasBescheidAmountLabels(trimmed)) state.foundAmounts = true;
+            const merged = state.pages.map((p) => p.text).join('\n\n');
+            if (hasBescheidAmountLabels(merged)) {
+              state.foundAmounts = true;
+              const after = state.pages.filter((p) =>
+                hasBescheidAmountLabels(p.text)
+              ).length;
+              // Early stop once Festsetzung + one more content page
+              if (after >= 1 && state.pages.length >= 2 && state.foundAmounts) {
+                const contentAfter = state.pages.length;
+                if (contentAfter >= 2) {
+                  state.stage = 'done';
+                  break;
+                }
               }
             }
           }
-          pageNum += 1;
         }
       }
 
-      // 2) No / weak / legal-only JPEG text → rasterize capped pages (Festsetzung often early)
-      const needRaster = jpegOcrInsufficientForBescheid(pages);
-      if (needRaster) {
-        const keepJpeg = [...pages];
-        pages.length = 0;
+      // --- Stage: raster OCR (specific page chunks) ---
+      while (state.stage === 'raster' && pagesThisRun < budget) {
+        const maxPage = Math.min(
+          PDF_SCAN_OCR_MAX_PAGES,
+          Math.max(state.pageCount, PDF_SCAN_OCR_MAX_PAGES)
+        );
+        if (state.nextPage > maxPage) {
+          // Prefer raster vs jpeg backup
+          if (state.jpegPagesBackup?.length) {
+            const rasterMerged = state.pages.map((p) => p.text).join('\n\n');
+            const jpegMerged = state.jpegPagesBackup
+              .map((p) => p.text)
+              .join('\n\n');
+            const rasterBetter =
+              state.pages.length > state.jpegPagesBackup.length ||
+              (hasBescheidAmountLabels(rasterMerged) &&
+                !hasBescheidAmountLabels(jpegMerged)) ||
+              rasterMerged.length > jpegMerged.length * 1.1;
+            if (!rasterBetter) {
+              state.pages = [...state.jpegPagesBackup];
+              state.foundAmounts = hasBescheidAmountLabels(jpegMerged);
+            }
+          }
+          state.stage = 'done';
+          break;
+        }
+
+        const remaining = Math.min(
+          budget - pagesThisRun,
+          maxPage - state.nextPage + 1
+        );
+        const pageNums: number[] = [];
+        for (let i = 0; i < remaining; i++) {
+          pageNums.push(state.nextPage + i);
+        }
+
         const raster = await rasterizePdfPagesForOcr(buffer, {
           maxPages: PDF_SCAN_OCR_MAX_PAGES,
           scale: PDF_SCAN_OCR_SCALE,
+          pages: pageNums,
         });
-        pageCountHint = Math.max(
-          pageCountHint,
+        state.pageCount = Math.max(
+          state.pageCount,
           raster.pageCount,
           jpegs.length,
-          keepJpeg.length
+          maxPage
         );
-        let foundAmounts = keepJpeg.some((p) =>
-          hasBescheidAmountLabels(p.text)
-        );
-        let pagesAfterAmounts = 0;
+
+        if (!raster.pages.length) {
+          // Nothing rendered for this range — advance cursor
+          state.nextPage += pageNums.length;
+          pagesThisRun += pageNums.length;
+          continue;
+        }
+
         for (const p of raster.pages) {
+          if (pagesThisRun >= budget) break;
           await report({
             phase: 'raster_ocr',
             page: p.page,
-            pageCount: Math.max(raster.pageCount, raster.pages.length),
+            pageCount: Math.max(state.pageCount, raster.pageCount),
           });
           const pageText = await recognize(p.image);
           const trimmed = pageText.trim();
-          if (!trimmed) continue;
+          pagesThisRun += 1;
+          state.nextPage = Math.max(state.nextPage, p.page + 1);
 
-          // Skip pure legal appendix once we already have Festsetzung amounts
-          if (foundAmounts && isLegalBoilerplatePageText(trimmed)) {
+          if (!trimmed || isNearlyBlankOcrText(trimmed)) continue;
+          if (state.foundAmounts && isLegalBoilerplatePageText(trimmed)) {
             continue;
           }
 
-          pages.push({ page: p.page, text: trimmed });
-          if (hasBescheidAmountLabels(trimmed)) {
-            foundAmounts = true;
-          }
-          const merged = pages.map((x) => x.text).join('\n\n');
+          state.pages.push({ page: p.page, text: trimmed });
+          if (hasBescheidAmountLabels(trimmed)) state.foundAmounts = true;
+          const merged = state.pages.map((x) => x.text).join('\n\n');
           if (hasBescheidAmountLabels(merged)) {
-            foundAmounts = true;
-            pagesAfterAmounts += 1;
-            // Early stop: amounts found + 1 extra content page → enough for Bescheid import
-            if (pagesAfterAmounts >= 2 && pages.length >= 2) {
+            state.foundAmounts = true;
+            let pagesAfterAmounts = 0;
+            let sawAmount = false;
+            for (const pg of state.pages) {
+              if (hasBescheidAmountLabels(pg.text)) sawAmount = true;
+              if (sawAmount) pagesAfterAmounts += 1;
+            }
+            if (pagesAfterAmounts >= 2 && state.pages.length >= 2) {
+              state.stage = 'done';
               break;
             }
           }
         }
-        // If raster yielded less usable text, fall back to JPEG OCR result
-        const rasterMerged = pages.map((p) => p.text).join('\n\n');
-        const jpegMerged = keepJpeg.map((p) => p.text).join('\n\n');
-        const rasterBetter =
-          pages.length > keepJpeg.length ||
-          (hasBescheidAmountLabels(rasterMerged) &&
-            !hasBescheidAmountLabels(jpegMerged)) ||
-          rasterMerged.length > jpegMerged.length * 1.1;
-        if (!rasterBetter && keepJpeg.length) {
-          pages.length = 0;
-          pages.push(...keepJpeg);
-        }
       }
     });
 
-    const text = pages.map((p) => p.text).join('\n\n').trim();
+    if (state.stage !== 'done' && chunkSize > 0) {
+      await report({
+        phase: state.stage === 'jpeg' ? 'jpeg_ocr' : 'raster_ocr',
+        page: Math.max(1, state.nextPage - 1),
+        pageCount: state.pageCount,
+      });
+      return incompleteOcrResult(state);
+    }
+
+    // Non-chunked or finished: finalize
+    if (state.stage === 'jpeg' && jpegOcrInsufficientForBescheid(state.pages)) {
+      // Legacy full-pass: run remaining raster in this invocation
+      state.jpegPagesBackup = [...state.pages];
+      state.stage = 'raster';
+      state.nextPage = 1;
+      state.pages = [];
+      state.foundAmounts = false;
+      await withOcrWorker(async (recognize) => {
+        const raster = await rasterizePdfPagesForOcr(buffer, {
+          maxPages: PDF_SCAN_OCR_MAX_PAGES,
+          scale: PDF_SCAN_OCR_SCALE,
+        });
+        state.pageCount = Math.max(state.pageCount, raster.pageCount);
+        for (const p of raster.pages) {
+          await report({
+            phase: 'raster_ocr',
+            page: p.page,
+            pageCount: Math.max(raster.pageCount, state.pageCount),
+          });
+          const pageText = await recognize(p.image);
+          const trimmed = pageText.trim();
+          if (!trimmed || isNearlyBlankOcrText(trimmed)) continue;
+          if (state.foundAmounts && isLegalBoilerplatePageText(trimmed)) {
+            continue;
+          }
+          state.pages.push({ page: p.page, text: trimmed });
+          if (hasBescheidAmountLabels(trimmed)) state.foundAmounts = true;
+          const merged = state.pages.map((x) => x.text).join('\n\n');
+          if (hasBescheidAmountLabels(merged)) {
+            state.foundAmounts = true;
+            let pagesAfterAmounts = 0;
+            let sawAmount = false;
+            for (const pg of state.pages) {
+              if (hasBescheidAmountLabels(pg.text)) sawAmount = true;
+              if (sawAmount) pagesAfterAmounts += 1;
+            }
+            if (pagesAfterAmounts >= 2 && state.pages.length >= 2) break;
+          }
+        }
+        if (state.jpegPagesBackup?.length) {
+          const rasterMerged = state.pages.map((p) => p.text).join('\n\n');
+          const jpegMerged = state.jpegPagesBackup
+            .map((p) => p.text)
+            .join('\n\n');
+          const rasterBetter =
+            state.pages.length > state.jpegPagesBackup.length ||
+            (hasBescheidAmountLabels(rasterMerged) &&
+              !hasBescheidAmountLabels(jpegMerged)) ||
+            rasterMerged.length > jpegMerged.length * 1.1;
+          if (!rasterBetter) {
+            state.pages = [...state.jpegPagesBackup];
+          }
+        }
+      });
+    }
+
+    state.stage = 'done';
     await report({
       phase: 'done',
-      page: pages.length,
-      pageCount: pageCountHint || pages.length,
+      page: state.pages.length,
+      pageCount: state.pageCount || state.pages.length,
     });
-    if (!text) {
-      return {
-        text: '',
-        method: 'pdf_scan_ocr',
-        note: jpegs.length ? 'pdf_scan_ocr_failed' : 'pdf_no_text_or_scan',
-        pageCount: pageCountHint || undefined,
-        pagesProcessed: 0,
-      };
-    }
-    return {
-      text,
-      method: 'pdf_scan_ocr',
-      note: 'ok',
-      pages,
-      pageCount: pageCountHint || pages.length,
-      pagesProcessed: pages.length,
-      truncatedByPages: (pageCountHint || 0) > pages.length,
-    };
+    return finishOcrResult(
+      state.pages,
+      state.pageCount || state.pages.length,
+      state.pages.length || jpegs.length ? 'ok' : 'pdf_no_text_or_scan'
+    );
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
     if (msg === 'OCR_DEPS_MISSING') {
       console.warn(
         '[extract-document-text] OCR deps missing — continuing without scan text'
       );
-      return { text: '', method: 'pdf', note: 'pdf_scan_ocr_failed' };
+      return {
+        text: '',
+        method: 'pdf',
+        note: 'pdf_scan_ocr_failed',
+        complete: true,
+      };
     }
     console.warn('[extract-document-text] PDF-scan OCR failed (degraded):', error);
-    return { text: '', method: 'pdf', note: 'pdf_scan_ocr_failed' };
+    return {
+      text: '',
+      method: 'pdf',
+      note: 'pdf_scan_ocr_failed',
+      complete: true,
+    };
   }
 }
 

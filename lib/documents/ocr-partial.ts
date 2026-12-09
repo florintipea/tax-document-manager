@@ -1,0 +1,111 @@
+/**
+ * Durable OCR cursor persisted on Document.extractedData.
+ * Lets Render finish multi-page scans across multiple short job invocations.
+ */
+
+import type { PdfPageText } from '@/lib/utils/pdf';
+
+export type OcrPartialStage = 'jpeg' | 'raster' | 'done';
+
+export type OcrPartialState = {
+  version: 1;
+  stage: OcrPartialStage;
+  /** Total pages known in the PDF / JPEG set */
+  pageCount: number;
+  /** Next 1-based page index to process in the current stage */
+  nextPage: number;
+  pages: PdfPageText[];
+  foundAmounts: boolean;
+  /** Embedded JPEG count when stage started as jpeg */
+  jpegCount?: number;
+  /** JPEG pass finished but was weak → raster from page 1 */
+  jpegFallback?: boolean;
+  /** Kept when switching jpeg → raster so we can restore if raster is worse */
+  jpegPagesBackup?: PdfPageText[];
+};
+
+export function readOcrPartial(extractedData: unknown): OcrPartialState | null {
+  if (!extractedData) return null;
+  try {
+    const root =
+      typeof extractedData === 'string'
+        ? JSON.parse(extractedData)
+        : extractedData;
+    if (!root || typeof root !== 'object' || Array.isArray(root)) return null;
+    const raw = (root as Record<string, unknown>).ocrPartial;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const p = raw as Record<string, unknown>;
+    if (p.version !== 1) return null;
+    if (p.stage !== 'jpeg' && p.stage !== 'raster' && p.stage !== 'done') {
+      return null;
+    }
+    const pages = Array.isArray(p.pages)
+      ? (p.pages as unknown[])
+          .map((row) => {
+            if (!row || typeof row !== 'object') return null;
+            const r = row as Record<string, unknown>;
+            if (typeof r.page !== 'number' || typeof r.text !== 'string') {
+              return null;
+            }
+            return { page: r.page, text: r.text };
+          })
+          .filter((x): x is PdfPageText => Boolean(x))
+      : [];
+    const jpegBackup = Array.isArray(p.jpegPagesBackup)
+      ? (p.jpegPagesBackup as unknown[])
+          .map((row) => {
+            if (!row || typeof row !== 'object') return null;
+            const r = row as Record<string, unknown>;
+            if (typeof r.page !== 'number' || typeof r.text !== 'string') {
+              return null;
+            }
+            return { page: r.page, text: r.text };
+          })
+          .filter((x): x is PdfPageText => Boolean(x))
+      : undefined;
+    return {
+      version: 1,
+      stage: p.stage,
+      pageCount:
+        typeof p.pageCount === 'number' && p.pageCount > 0
+          ? Math.floor(p.pageCount)
+          : Math.max(pages.length, 1),
+      nextPage:
+        typeof p.nextPage === 'number' && p.nextPage >= 1
+          ? Math.floor(p.nextPage)
+          : 1,
+      pages,
+      foundAmounts: p.foundAmounts === true,
+      jpegCount: typeof p.jpegCount === 'number' ? p.jpegCount : undefined,
+      jpegFallback: p.jpegFallback === true,
+      jpegPagesBackup: jpegBackup,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function ocrPartialMessageDe(partial: OcrPartialState): string {
+  const done = Math.max(0, Math.min(partial.nextPage - 1, partial.pageCount));
+  const total = Math.max(partial.pageCount, 1);
+  if (partial.stage === 'done') {
+    return `OCR fertig: ${total} Seite(n)`;
+  }
+  return `OCR: Seite ${Math.min(done + 1, total)} von ${total}…`;
+}
+
+export function compactOcrPartialForStore(
+  partial: OcrPartialState
+): OcrPartialState {
+  return {
+    ...partial,
+    pages: partial.pages.map((p) => ({
+      page: p.page,
+      text: p.text.slice(0, 14_000),
+    })),
+    jpegPagesBackup: partial.jpegPagesBackup?.map((p) => ({
+      page: p.page,
+      text: p.text.slice(0, 8_000),
+    })),
+  };
+}

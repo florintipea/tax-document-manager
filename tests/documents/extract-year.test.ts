@@ -17,6 +17,16 @@ describe('extractYearReliable', () => {
     expect(r.needsReview).toBe(false);
   });
 
+  it('prefers ESt assessment year over Vorauszahlung years in filename', () => {
+    const r = extractYearReliable(
+      'Bescheid ESt 2024 + VZ 2026+2027+2028.pdf',
+      ''
+    );
+    expect(r.year).toBe(2024);
+    expect(r.source).toBe('filename');
+    expect(r.needsReview).toBe(false);
+  });
+
   it('marks unknown instead of silently assuming current year', () => {
     const r = extractYearReliable('scan.pdf', 'Rechnung ohne Jahresangabe');
     expect(r.year).toBeNull();

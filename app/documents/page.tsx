@@ -247,8 +247,9 @@ export default function DocumentsPage() {
         for (const id of pendingIds.slice(0, 3)) {
           try {
             const polled = await pollDocumentAnalysis(id, {
-              timeoutMs: 240_000,
-              retriggerAfterMs: 35_000,
+              timeoutMs: 300_000,
+              absoluteTimeoutMs: 1_080_000,
+              retriggerAfterMs: 60_000,
               onProgress: (msg) => {
                 toast.loading(msg, { id: `ocr-${id}` });
               },
@@ -395,8 +396,9 @@ export default function DocumentsPage() {
       queryClient.invalidateQueries({ queryKey: ["documents"] });
       toast.loading("OCR/Analyse neu gestartet…", { id: `ocr-${documentId}` });
       void pollDocumentAnalysis(documentId, {
-        timeoutMs: 240_000,
-        retriggerAfterMs: 45_000,
+        timeoutMs: 300_000,
+        absoluteTimeoutMs: 1_080_000,
+        retriggerAfterMs: 60_000,
         onProgress: (msg) => toast.loading(msg, { id: `ocr-${documentId}` }),
       })
         .then((polled) => {
@@ -712,7 +714,7 @@ export default function DocumentsPage() {
                                 <Loader2 className="h-3 w-3 animate-spin" />
                                 {doc.processing?.pagesDone != null &&
                                 doc.processing?.pagesTotal != null
-                                  ? `OCR ${doc.processing.pagesDone}/${doc.processing.pagesTotal}`
+                                  ? `OCR Seite ${doc.processing.pagesDone} von ${doc.processing.pagesTotal}`
                                   : doc.processing?.messageDe || "OCR/Analyse…"}
                               </span>
                             ) : null}

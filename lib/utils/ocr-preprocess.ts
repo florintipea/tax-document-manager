@@ -81,6 +81,22 @@ async function measureGrayStats(
 }
 
 /**
+ * Fast nearly-blank / legal-cover check before tesseract (saves ~10–30s/page).
+ * Uniform white/near-white pages → skip OCR.
+ */
+export async function isNearlyBlankImage(input: Buffer): Promise<boolean> {
+  try {
+    const stats = await measureGrayStats(input);
+    // Almost uniform light page (blank scan / separator)
+    if (stats.std < 14 && stats.mean > 228) return true;
+    if (stats.std < 10 && stats.mean > 210) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Adaptive prep: light path for high-contrast typewriter; noisy path for
  * salt-pepper Finanzamt scans; stronger path for yellowed/low-contrast.
  * Always upscales small pages. Optional hard threshold via OCR_ADAPTIVE_THRESHOLD=true.

@@ -48,6 +48,17 @@ import {
   buildPlausibilityFlags,
   plausibilitySummaryDe,
 } from '@/lib/documents/plausibility';
+import {
+  compactOcrPartialForStore,
+  ocrPartialMessageDe,
+  readOcrPartial,
+  type OcrPartialState,
+} from '@/lib/documents/ocr-partial';
+import { OCR_PAGES_PER_CHUNK } from '@/lib/utils/extract-document-text';
+import {
+  extractYearReliable,
+  provisionalYearForStorage,
+} from '@/lib/documents/extract-year';
 
 export type UploadProcessingPhase =
   | 'queued'
@@ -67,6 +78,16 @@ export type UploadProcessingState = {
   heartbeatAt?: string;
   finishedAt?: string;
   errorDe?: string;
+};
+
+export type ProcessUploadedResult = {
+  status: 'done' | 'continue';
+  document?: ReturnType<typeof formatDocumentResponse>;
+  bescheidImportPreview?: ReturnType<typeof buildBescheidImportPreview> | null;
+  impactPreview?: ReturnType<typeof buildBelegImpactPreview> | null;
+  extractionNoteDe?: string | null;
+  pagesDone?: number;
+  pagesTotal?: number;
 };
 
 export type ProcessUploadedOptions = {
@@ -209,17 +230,13 @@ async function patchProcessing(
 }
 
 /**
- * Full OCR + analysis for a document already saved on disk.
+ * OCR (+ resume) + analysis for a document already saved on disk.
+ * May return `status: 'continue'` when more pages remain — caller must re-queue.
  */
 export async function processUploadedDocument(
   documentId: string,
   options: ProcessUploadedOptions
-): Promise<{
-  document: ReturnType<typeof formatDocumentResponse>;
-  bescheidImportPreview: ReturnType<typeof buildBescheidImportPreview> | null;
-  impactPreview: ReturnType<typeof buildBelegImpactPreview> | null;
-  extractionNoteDe: string | null;
-}> {
+): Promise<ProcessUploadedResult> {
   const {
     country,
     language,
@@ -242,22 +259,39 @@ export async function processUploadedDocument(
       fileHash: true,
       extractedData: true,
       extractedText: true,
+      year: true,
     },
   });
   if (!doc) {
     throw new Error('Document not found');
   }
 
-  const startedAt =
-    readProcessingState(doc.extractedData)?.startedAt ||
-    new Date().toISOString();
+  const prevProc = readProcessingState(doc.extractedData);
+  const resumePartial = readOcrPartial(doc.extractedData);
+  const startedAt = prevProc?.startedAt || new Date().toISOString();
   const fileName = doc.originalName || doc.name;
 
-  await patchProcessing(doc.id, doc.extractedData, {
-    phase: 'ocr',
-    messageDe: 'Texterkennung (OCR) läuft — mehrseitige Scans brauchen länger…',
-    startedAt,
-  });
+  const initialPagesDone = resumePartial
+    ? Math.max(0, resumePartial.nextPage - 1)
+    : undefined;
+  const initialPagesTotal = resumePartial?.pageCount;
+
+  await patchProcessing(
+    doc.id,
+    doc.extractedData,
+    {
+      phase: 'ocr',
+      messageDe: resumePartial
+        ? ocrPartialMessageDe(resumePartial)
+        : 'Texterkennung (OCR) läuft — mehrseitige Scans seitenweise…',
+      pagesDone: initialPagesDone,
+      pagesTotal: initialPagesTotal,
+      startedAt,
+    },
+    resumePartial
+      ? { ocrPartial: compactOcrPartialForStore(resumePartial) }
+      : undefined
+  );
 
   const filePath = resolveDocumentFilePath(doc.userId, doc.fileUrl);
   if (!filePath) {
@@ -279,17 +313,22 @@ export async function processUploadedDocument(
   let extractionNote: string | null = null;
   let analysis: DocumentAnalysis;
   let fileEncryptedAtRest = false;
+  let ocrPartialOut: OcrPartialState | undefined;
 
   try {
     try {
       const extracted = await extractDocumentText(buffer, doc.mimeType, {
+        resume: resumePartial,
+        pagesPerChunk: OCR_PAGES_PER_CHUNK,
         onProgress: async (p) => {
           await patchProcessing(doc.id, doc.extractedData, {
             phase: 'ocr',
             messageDe:
-              p.phase === 'raster_ocr'
-                ? `OCR Raster: Seite ${p.page || 0} von ${p.pageCount || '?'}…`
-                : `OCR: Seite ${p.page || 0} von ${p.pageCount || '?'}…`,
+              p.page != null && p.pageCount != null
+                ? `OCR: Seite ${p.page} von ${p.pageCount}…`
+                : p.phase === 'raster_ocr'
+                  ? 'OCR Raster läuft…'
+                  : 'OCR läuft…',
             pagesDone: p.page,
             pagesTotal: p.pageCount,
             startedAt,
@@ -300,7 +339,56 @@ export async function processUploadedDocument(
       extractedPages = extracted.pages || [];
       extractedPageCount = extracted.pageCount ?? null;
       extractedPagesProcessed = extracted.pagesProcessed ?? null;
+      ocrPartialOut = extracted.ocrPartial;
       extractionNote = extractionNoteSuggestion(extracted.note, language);
+
+      // Durable pause: more pages remain — save cursor and ask queue to continue
+      if (extracted.complete === false && extracted.ocrPartial) {
+        const partial = compactOcrPartialForStore(extracted.ocrPartial);
+        const pagesDone = Math.max(0, partial.nextPage - 1);
+        const pagesTotal = Math.max(partial.pageCount, pagesDone);
+        const msg = ocrPartialMessageDe(partial);
+        const partialText = partial.pages.map((p) => p.text).join('\n\n');
+        const encryptedPartial = partialText
+          ? protectPiiField(partialText.substring(0, 200_000))
+          : null;
+
+        await db.document.update({
+          where: { id: doc.id },
+          data: {
+            extractionStatus: 'processing',
+            ...(encryptedPartial ? { extractedText: encryptedPartial } : {}),
+            extractedData: JSON.stringify({
+              ...parseStoredAnalysis(
+                (
+                  await db.document.findUnique({
+                    where: { id: doc.id },
+                    select: { extractedData: true },
+                  })
+                )?.extractedData ?? doc.extractedData
+              ),
+              ocrPartial: partial,
+              processing: {
+                phase: 'ocr',
+                messageDe: msg,
+                pagesDone,
+                pagesTotal,
+                startedAt,
+                heartbeatAt: new Date().toISOString(),
+              } satisfies UploadProcessingState,
+            }),
+            tags: JSON.stringify([msg]),
+          },
+        });
+
+        return {
+          status: 'continue',
+          pagesDone,
+          pagesTotal,
+          extractionNoteDe: extractionNote,
+        };
+      }
+
       if (
         extracted.pagesProcessed != null &&
         extracted.pagesProcessed > 0 &&
@@ -325,13 +413,20 @@ export async function processUploadedDocument(
       buffer = null;
     }
 
-    await patchProcessing(doc.id, doc.extractedData, {
-      phase: 'analyze',
-      messageDe: 'Dokument wird analysiert…',
-      pagesDone: extractedPagesProcessed ?? undefined,
-      pagesTotal: extractedPageCount ?? undefined,
-      startedAt,
-    });
+    await patchProcessing(
+      doc.id,
+      doc.extractedData,
+      {
+        phase: 'analyze',
+        messageDe: 'Dokument wird analysiert…',
+        pagesDone: extractedPagesProcessed ?? undefined,
+        pagesTotal: extractedPageCount ?? undefined,
+        startedAt,
+      },
+      ocrPartialOut
+        ? { ocrPartial: compactOcrPartialForStore(ocrPartialOut) }
+        : { ocrPartial: undefined }
+    );
 
     try {
       analysis = await DocumentAnalyzer.analyzeDocument(
@@ -507,6 +602,16 @@ export async function processUploadedDocument(
         text: p.text.slice(0, 12_000),
       }));
 
+    // Prefer Bescheid/OCR year over upload-date stub (e.g. ESt 2024 not 2026)
+    const yearHint = extractYearReliable(fileName, fullExtractedText);
+    if (yearHint.year != null && (!analysis.year || analysis.yearNeedsReview)) {
+      analysis.year = yearHint.year;
+      analysis.yearNeedsReview = false;
+    } else if (analysis.year == null) {
+      analysis.year = provisionalYearForStorage(yearHint);
+      analysis.yearNeedsReview = yearHint.needsReview;
+    }
+
     analysis.extractedData = {
       ...(typeof analysis.extractedData === 'object' && analysis.extractedData
         ? analysis.extractedData
@@ -522,6 +627,8 @@ export async function processUploadedDocument(
         startedAt,
         finishedAt,
       },
+      // Clear durable OCR cursor once finished
+      ocrPartial: undefined,
       ...(pagesForStore.length ? { pages: pagesForStore } : {}),
       ...(clientBescheid ? { bescheidImportPreview: clientBescheid } : {}),
       ...(extractionNote ? { extractionNoteDe: extractionNote } : {}),
@@ -546,12 +653,18 @@ export async function processUploadedDocument(
       throw new Error('ANALYSIS_ALREADY_FAILED');
     }
 
+    const resolvedYear =
+      analysis.year ||
+      yearHint.year ||
+      bescheidPreview?.sourceYear ||
+      provisionalYearForStorage(yearHint);
+
     const updated = await db.document.update({
       where: { id: doc.id },
       data: {
         ...(fileHash ? { fileHash } : {}),
         contentHash,
-        year: analysis.year || new Date().getFullYear(),
+        year: resolvedYear,
         isTaxRelevant: relevanceFields.isTaxRelevant,
         taxRelevantStatus: relevanceFields.taxRelevantStatus,
         taxRelevantConfidence: relevanceFields.taxRelevantConfidence,
@@ -635,6 +748,7 @@ export async function processUploadedDocument(
     }
 
     return {
+      status: 'done',
       document: formatDocumentResponse(updated),
       bescheidImportPreview: bescheidPreview,
       impactPreview,

@@ -52,8 +52,18 @@ export function extractYearReliable(
     }
   }
 
-  // Filename fallback even when content exists but has no year
+  // Filename fallback even when content exists but has no year.
+  // Prefer Bescheid/ESt assessment year over Vorauszahlung years (VZ 2026+…).
   const name = fileName || '';
+  const labeledName = name.match(
+    /(?:ESt|Einkommensteuer(?:bescheid)?|Bescheid(?:\s+ESt)?|Veranlagungszeitraum|Steuerjahr)\s*(?:für\s*)?(?:das\s*)?(?:Jahr\s*)?(20\d{2})/i
+  );
+  if (labeledName) {
+    const year = parseInt(labeledName[1], 10);
+    if (isPlausibleTaxYear(year)) {
+      return { year, source: 'filename', needsReview: false };
+    }
+  }
   const nameMatch = name.match(YEAR_RE);
   if (nameMatch) {
     const year = parseInt(nameMatch[1], 10);
