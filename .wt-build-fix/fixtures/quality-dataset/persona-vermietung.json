@@ -1,0 +1,14 @@
+{
+  "fictional": true,
+  "name": "Vera Vermieter",
+  "country": "DE",
+  "hasEmploymentIncome": true,
+  "hasSelfEmployment": false,
+  "hasCapitalIncome": false,
+  "hasRentalIncome": true,
+  "isCrossBorder": false,
+  "numberOfChildren": 0,
+  "deFilingMode": "einzel",
+  "propertyHint": "Musterstraße 12",
+  "notesDe": "Arbeitnehmer + Vermieter — Checkliste Anlage N + V; Cluster property_year für Objekt."
+}

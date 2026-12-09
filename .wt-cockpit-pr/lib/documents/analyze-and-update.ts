@@ -1,0 +1,245 @@
+import { readFile } from 'fs/promises';
+import { DocumentAnalyzer } from '@/lib/ai/document-analyzer';
+import {
+  extractDocumentText,
+  extractionNoteSuggestion,
+} from '@/lib/utils/extract-document-text';
+import { computeFileHash, computeContentHash } from '@/lib/utils/file-hash';
+import {
+  findOrCreateCategory,
+  ensureDefaultCategories,
+} from '@/lib/tax/default-categories';
+import {
+  formatDocumentResponse,
+  resolveDocumentFilePath,
+} from '@/lib/utils/documents';
+import { db } from '@/lib/db/client';
+import { applyPriorElsterProfileRefresh } from '@/lib/tax/autofill-apply';
+import { protectPiiField, revealPiiField } from '@/lib/security/field-crypto';
+import {
+  decideTaxRelevance,
+  taxRelevancePersistFields,
+} from '@/lib/documents/tax-relevance';
+import {
+  healthReceiptLabels,
+  isHealthReceiptText,
+} from '@/lib/tax/health-receipt';
+import { matchDeductibleBucket } from '@/lib/tax/deductible-catalog';
+
+type DbDocument = {
+  id: string;
+  userId: string;
+  name: string;
+  originalName: string;
+  mimeType: string;
+  fileUrl: string;
+  extractedText: string | null;
+};
+
+export async function analyzeAndUpdateDocument(
+  document: DbDocument,
+  country: string,
+  language: string
+) {
+  await ensureDefaultCategories(db, country);
+
+  let extractedText = revealPiiField(document.extractedText) || '';
+  let fileHash: string | null = null;
+  let contentHash: string | null = extractedText
+    ? computeContentHash(extractedText)
+    : null;
+
+  // Always re-read PDFs so multi-page extracts aren't stuck on an old 10k truncate.
+  const isPdf = (document.mimeType || '').toLowerCase().includes('pdf');
+  const needsFileRead = !extractedText || isPdf;
+  const filePath = resolveDocumentFilePath(document.userId, document.fileUrl);
+  if (filePath && needsFileRead) {
+    let buffer: Buffer | null = null;
+    try {
+      buffer = await readFile(filePath);
+      fileHash = computeFileHash(buffer);
+
+      try {
+        const extracted = await extractDocumentText(buffer, document.mimeType);
+        extractedText = extracted.text;
+        contentHash = extractedText
+          ? computeContentHash(extractedText)
+          : contentHash;
+        const note = extractionNoteSuggestion(extracted.note, language);
+        const pageHint =
+          extracted.pagesProcessed != null && extracted.pagesProcessed > 0
+            ? `PDF: ${extracted.pagesProcessed} Seite(n) verarbeitet${
+                extracted.pageCount != null
+                  ? ` (Dokument: ${extracted.pageCount})`
+                  : ''
+              }.`
+            : null;
+        const combined = [pageHint, note].filter(Boolean).join(' ');
+        if (combined) {
+          (document as { _extractNote?: string })._extractNote = combined;
+        }
+      } catch (error) {
+        console.error('Failed to extract text during reanalysis:', error);
+      }
+    } catch (error) {
+      console.error('Failed to read file during reanalysis:', error);
+    } finally {
+      // Drop reference ASAP so GC can reclaim before AI/DB work.
+      buffer = null;
+    }
+  }
+
+  const analysis = await DocumentAnalyzer.analyzeDocument(
+    document.originalName || document.name,
+    extractedText,
+    document.mimeType,
+    { country, language, userId: document.userId }
+  );
+  const extractNote = (document as { _extractNote?: string })._extractNote;
+  if (extractNote) {
+    analysis.suggestions = [extractNote, ...(analysis.suggestions || [])];
+  }
+
+  let categoryId: string | null = null;
+  if (analysis.category) {
+    categoryId = await findOrCreateCategory(db, analysis.category, country);
+  }
+
+  const storeCap = /bescheid|elster|festsetzung/i.test(
+    `${document.originalName || ''} ${document.name || ''} ${extractedText.slice(0, 400)}`
+  )
+    ? 250_000
+    : 100_000;
+  const textForStore = extractedText.substring(0, storeCap) || null;
+  // Release long extract before DB write + profile refresh.
+  extractedText = textForStore || '';
+  const encryptedExtract = textForStore ? protectPiiField(textForStore) : null;
+
+  const hasExtractedAmount =
+    analysis.taxAmount != null &&
+    Number.isFinite(analysis.taxAmount) &&
+    Math.abs(analysis.taxAmount) > 0;
+
+  const deductibleMatch = matchDeductibleBucket({
+    country,
+    fileName: document.originalName || document.name,
+    content: textForStore,
+    categoryName: analysis.category,
+    taxCategory: analysis.taxCategory,
+  });
+  if (
+    deductibleMatch.entry?.taxCategoryAliases?.[0] &&
+    !analysis.taxCategory
+  ) {
+    analysis.taxCategory = deductibleMatch.entry.taxCategoryAliases[0];
+  }
+  if (
+    isHealthReceiptText(
+      document.originalName || document.name,
+      textForStore,
+      analysis.category
+    )
+  ) {
+    const health = healthReceiptLabels();
+    analysis.taxCategory = health.taxCategory;
+    analysis.suggestions = [
+      health.categoryHintDe,
+      ...(analysis.suggestions || []),
+    ];
+  } else if (deductibleMatch.bucket !== 'unclear') {
+    analysis.suggestions = [
+      deductibleMatch.typicallyDeductibleNoteDe,
+      ...(analysis.suggestions || []),
+    ];
+  }
+
+  const relevance = decideTaxRelevance({
+    fileName: document.originalName || document.name,
+    content: textForStore,
+    category: analysis.category || analysis.taxCategory,
+    taxCategory: analysis.taxCategory,
+    country,
+    aiSaysRelevant: analysis.isTaxRelevant,
+    aiConfidence: analysis.confidence,
+    hasExtractedAmount,
+  });
+  const relevanceFields = taxRelevancePersistFields(relevance);
+  if (relevance.reasonDe) {
+    analysis.suggestions = [relevance.reasonDe, ...(analysis.suggestions || [])];
+  }
+  analysis.extractedData = {
+    ...(typeof analysis.extractedData === 'object' && analysis.extractedData
+      ? analysis.extractedData
+      : {}),
+    taxRelevance: relevance,
+  };
+
+  const updated = await db.document.update({
+    where: { id: document.id },
+    data: {
+      isTaxRelevant: relevanceFields.isTaxRelevant,
+      taxRelevantStatus: relevanceFields.taxRelevantStatus,
+      taxRelevantConfidence: relevanceFields.taxRelevantConfidence,
+      taxRelevantSource: relevanceFields.taxRelevantSource,
+      cockpitIncluded: relevanceFields.cockpitIncluded,
+      cockpitIncludedAt: relevanceFields.cockpitIncludedAt,
+      taxAmount: analysis.taxAmount || null,
+      taxCategory: analysis.taxCategory || null,
+      categoryId,
+      year: analysis.year || new Date().getFullYear(),
+      ...(fileHash ? { fileHash } : {}),
+      ...(contentHash ? { contentHash } : {}),
+      extractedText: encryptedExtract,
+      extractedData: JSON.stringify(analysis),
+      aiConfidence: analysis.confidence || null,
+      extractionStatus: analysis.extractionStatus || null,
+      tags: JSON.stringify(analysis.suggestions || []),
+    },
+    select: {
+      id: true,
+      userId: true,
+      name: true,
+      originalName: true,
+      categoryId: true,
+      fileUrl: true,
+      fileSize: true,
+      fileHash: true,
+      contentHash: true,
+      mimeType: true,
+      thumbnailUrl: true,
+      year: true,
+      date: true,
+      isTaxRelevant: true,
+      taxRelevantStatus: true,
+      taxRelevantConfidence: true,
+      taxRelevantSource: true,
+      cockpitIncluded: true,
+      taxAmount: true,
+      taxCategory: true,
+      aiConfidence: true,
+      extractionStatus: true,
+      relatedDocumentIds: true,
+      tags: true,
+      notes: true,
+      isOffline: true,
+      lastSynced: true,
+      createdAt: true,
+      updatedAt: true,
+      category: true,
+    },
+  });
+
+  // Prior ELSTER / Steuerbescheid → Steuerprofil-Vorschlag (idempotent)
+  try {
+    await applyPriorElsterProfileRefresh({
+      userId: document.userId,
+      fileName: document.originalName || document.name,
+      content: textForStore,
+      documentId: document.id,
+    });
+  } catch (profileErr) {
+    console.error('Prior ELSTER profile refresh during analyze failed:', profileErr);
+  }
+
+  return formatDocumentResponse(updated);
+}

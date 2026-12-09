@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>TaxDoc-Vermieter — Pilot für Privatvermieter</title>
+  <meta name="description" content="Vermieter-Pilot: Belege, Mietvertrag und Hausgeld ordnen. Hilfsmittel — keine Steuerberatung. Produkt: TaxDoc Beta." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,600;0,9..40,700;1,9..40,400&family=Fraunces:opsz,wght@9..144,600;9..144,700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --ink: #1a2332;
+      --muted: #5a6878;
+      --paper: #f7f4ef;
+      --panel: #ffffff;
+      --line: #d9dde3;
+      --accent: #0f6a5a;
+      --accent-soft: #e4f3ef;
+      --warn: #8a5a12;
+      --warn-bg: #f8f0e0;
+      --bad: #9b2c2c;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "DM Sans", system-ui, sans-serif;
+      color: var(--ink);
+      background:
+        radial-gradient(ellipse 80% 50% at 10% -10%, #d8ebe6 0%, transparent 55%),
+        radial-gradient(ellipse 60% 40% at 100% 0%, #efe6d8 0%, transparent 50%),
+        var(--paper);
+      line-height: 1.5;
+    }
+    .wrap { max-width: 40rem; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+    .brand {
+      font-family: Fraunces, Georgia, serif;
+      font-size: 1.05rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      margin: 0 0 1.75rem;
+    }
+    .brand span { color: var(--accent); }
+    .eyebrow {
+      display: inline-block;
+      font-size: 0.75rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--accent);
+      margin-bottom: 0.75rem;
+    }
+    h1 {
+      font-family: Fraunces, Georgia, serif;
+      font-size: clamp(1.75rem, 4vw, 2.25rem);
+      line-height: 1.15;
+      letter-spacing: -0.02em;
+      margin: 0 0 0.75rem;
+    }
+    .lead { color: var(--muted); margin: 0 0 0.5rem; font-size: 1.05rem; }
+    .audience { color: var(--muted); font-size: 0.9rem; margin: 0 0 1.25rem; }
+    .badges { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 1.25rem; }
+    .badge {
+      font-size: 0.72rem;
+      font-weight: 600;
+      padding: 0.35rem 0.65rem;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .badge.alt { background: #eef1f4; color: var(--muted); }
+    .badge.warn { background: var(--warn-bg); color: var(--warn); }
+    .note {
+      background: var(--warn-bg);
+      color: var(--warn);
+      border: 1px solid #e6d4b0;
+      border-radius: 0.75rem;
+      padding: 0.85rem 1rem;
+      font-size: 0.9rem;
+      margin-bottom: 1.25rem;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 1rem;
+      padding: 1.15rem 1.2rem;
+      margin-bottom: 1rem;
+    }
+    .card h2 { font-size: 1.05rem; margin: 0 0 0.75rem; }
+    .card.offer { border-color: #b7d9d1; background: linear-gradient(180deg, #f3faf8, #fff); }
+    .price { font-family: Fraunces, Georgia, serif; font-size: 2rem; margin: 0 0 0.25rem; }
+    .hint { color: var(--muted); font-size: 0.85rem; margin: 0 0 0.85rem; }
+    ul { margin: 0; padding: 0; list-style: none; }
+    li { display: flex; gap: 0.55rem; font-size: 0.92rem; margin-bottom: 0.55rem; color: #334155; }
+    li::before { content: ""; width: 0.45rem; height: 0.45rem; margin-top: 0.45rem; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
+    .grid { display: grid; gap: 0.75rem; }
+    @media (min-width: 560px) { .grid { grid-template-columns: 1fr 1fr; } }
+    .in li::before { background: var(--accent); }
+    .out li::before { background: var(--bad); }
+    .cta {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.4rem;
+      background: var(--accent);
+      color: #fff;
+      text-decoration: none;
+      font-weight: 700;
+      padding: 0.85rem 1.2rem;
+      border-radius: 0.65rem;
+      width: 100%;
+      margin-top: 0.35rem;
+    }
+    .cta:hover { filter: brightness(1.05); }
+    .cta.ghost {
+      background: transparent;
+      color: var(--ink);
+      border: 1px solid var(--line);
+      margin-top: 0.65rem;
+    }
+    .meta { font-size: 0.8rem; color: var(--muted); margin-top: 0.65rem; }
+    .foot {
+      margin-top: 1.75rem;
+      font-size: 0.78rem;
+      color: var(--muted);
+      text-align: center;
+    }
+    .foot a { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <p class="brand">TaxDoc<span>-Vermieter</span></p>
+    <p class="eyebrow">Parallel-Track · nicht TaxDoc umpositioniert</p>
+    <h1>Vermieter-Pilot: Belege &amp; V&amp;V im Griff</h1>
+    <p class="lead">Für private Vermieter mit 1–10 Einheiten — Mietvertrag, Hausgeld und Belege ganzjährig ordnen. Unverbindliche Vorbereitung für Mein ELSTER.</p>
+    <p class="audience">Privatvermieter · Soft-Door auch für Verbände (z.&nbsp;B. Haus und Grund)</p>
+    <div class="badges">
+      <span class="badge">Keine Steuerberatung</span>
+      <span class="badge alt">Keine Auto-Abgabe</span>
+      <span class="badge warn">Unverbindliche Vorbereitung</span>
+    </div>
+
+    <div class="note">
+      TaxDoc ist das Produkt (Beta). TaxDoc-Vermieter ist der Pilot-/GTM-Track. Hilfsmittel only — Sie reichen selbst in Mein ELSTER ein.
+    </div>
+
+    <section class="card">
+      <h2>Das Chaos kennen Sie</h2>
+      <ul>
+        <li>Belege verstreut: Handwerker, Versicherungen, Kontoauszüge</li>
+        <li>Mietvertrag &amp; Objekt-Unterlagen ohne klare Ablage</li>
+        <li>Hausgeldabrechnungen und Nebenkosten schwer zuzuordnen</li>
+        <li>V&amp;V / Anlage-V-Relevantes erst in der Saison zusammengesucht</li>
+      </ul>
+    </section>
+
+    <section class="card offer">
+      <h2>Vermieter-Pilot (limitiert)</h2>
+      <p class="price">99&nbsp;€ einmalig</p>
+      <p class="hint">Klarer Pilotpreis — Zahlung nach Absprache (noch kein Live-Checkout).</p>
+      <p>Zugang zur TaxDoc-Beta + kurze Onboarding-Hilfe für Ihre Objekte. Feedback fließt in die Vermieter-Funktionen. Kein Abo-Zwang.</p>
+      <a class="cta" href="https://taxdoc-beta.onrender.com/beta-anfrage?utm_source=taxdoc_vermieter&amp;utm_medium=landing&amp;utm_campaign=vermieter_pilot">Pilot anfragen</a>
+      <p class="meta">CTA öffnet TaxDoc Beta (Produkt). Dieses Landing ist TaxDoc-Vermieter.</p>
+    </section>
+
+    <div class="grid">
+      <section class="card">
+        <h2>Enthalten</h2>
+        <ul class="in">
+          <li>Vollzugang zur TaxDoc-Beta</li>
+          <li>KI-Sortierhilfe für Vermieter-Belege (prüfen-pflichtig)</li>
+          <li>Hinweise Richtung V&amp;V / Anlage V</li>
+          <li>Kurzes Onboarding für 1–10 Einheiten</li>
+          <li>Direkter Feedback-Kanal an den Gründer</li>
+        </ul>
+      </section>
+      <section class="card">
+        <h2>Nicht enthalten</h2>
+        <ul class="out">
+          <li>Keine Steuerberatung</li>
+          <li>Keine Auto-Abgabe an das Finanzamt</li>
+          <li>Kein ELSTER-/ERiC-Auto-Submit</li>
+          <li>Keine Erstattungsgarantie</li>
+        </ul>
+      </section>
+    </div>
+
+    <section class="card">
+      <h2>Haus und Grund &amp; Verbände</h2>
+      <p class="hint" style="margin-bottom:0.85rem">Unverbindlicher Austausch oder Mitglieder-Pilot? Schreiben Sie uns — wir prüfen, ob TaxDoc als Hilfsmittel passt.</p>
+      <a class="cta ghost" href="https://taxdoc-beta.onrender.com/beta-anfrage?utm_source=taxdoc_vermieter&amp;utm_medium=verband&amp;utm_campaign=haus_und_grund">Austausch anfragen</a>
+    </section>
+
+    <p class="foot">
+      Hilfsmittel · Abgabe bleibt bei Ihnen in Mein ELSTER<br />
+      Optional soft door in TaxDoc: <a href="https://taxdoc-beta.onrender.com/vermieter">/vermieter</a>
+      · Produkt: <a href="https://taxdoc-beta.onrender.com/">taxdoc-beta.onrender.com</a>
+    </p>
+  </main>
+</body>
+</html>

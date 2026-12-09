@@ -1,0 +1,9 @@
+# Default path: free local TTS — no paid API keys
+pykokoro[cpu]>=0.8.0
+soundfile>=0.12.1
+numpy>=1.26.0
+imageio-ffmpeg>=0.5.1
+click>=8.1.0
+
+# Optional Piper fallback (installed by scripts/install_piper.sh if Kokoro fails)
+# piper-tts is not always on PyPI for all platforms; see scripts/install_piper.sh

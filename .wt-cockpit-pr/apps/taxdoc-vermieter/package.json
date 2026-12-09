@@ -1,0 +1,10 @@
+{
+  "name": "taxdoc-vermieter",
+  "version": "0.1.0",
+  "private": true,
+  "description": "TaxDoc-Vermieter — second app in TaxDoc monorepo (Vermieter/Haus-und-Grund pilot). Same GitHub account/token as TaxDoc; separate positioning.",
+  "scripts": {
+    "serve": "npx --yes serve public -l 4173",
+    "start": "npm run serve"
+  }
+}

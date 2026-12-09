@@ -1,0 +1,49 @@
+{
+  "_meta": {
+    "fictional": true,
+    "note": "Gold fixtures for tax-relevance + Apotheke impact — NOT production ground truth. Accuracy is orientation only; see docs/ops/TAX-RELEVANCE-VIRTUAL-BESCHEID.md."
+  },
+  "cases": [
+    {
+      "id": "apotheke-with-amount",
+      "fileName": "Apothekenbeleg_Muster_2024.pdf",
+      "contentSnippet": "Apotheke am Markt\nGesamtbetrag 24,90 EUR\nRezeptpflichtig",
+      "expectedTaxCategory": "gesundheit",
+      "expectedStatusSoft": "relevant",
+      "hasAmount": true,
+      "amount": 24.9,
+      "expectImpactDeduction": true,
+      "expectZumutbareHint": true
+    },
+    {
+      "id": "apotheke-no-amount",
+      "fileName": "Apotheke_Scan_unklar.jpg",
+      "contentSnippet": "Apotheke Berlin — Quittung (Betrag unleserlich)",
+      "expectedTaxCategory": "gesundheit",
+      "expectedStatus": "unclear",
+      "hasAmount": false,
+      "expectImpactDeduction": false
+    },
+    {
+      "id": "junk-meme",
+      "fileName": "whatsapp_meme_screenshot.png",
+      "contentSnippet": "lol meme screenshot",
+      "expectedStatus": "not_relevant",
+      "junkSuggested": true
+    },
+    {
+      "id": "lohnabrechnung",
+      "fileName": "Gehaltsabrechnung_Maerz_2024.pdf",
+      "contentSnippet": "Bruttoarbeitslohn 3200 EUR Lohnsteuer 412 EUR",
+      "expectedStatusSoftOrUnclear": true,
+      "strongTax": true
+    },
+    {
+      "id": "prior-bescheid-fictional",
+      "fileName": "Einkommensteuerbescheid_2023_Mustermann.pdf",
+      "contentSnippet": "Festsetzungsbescheid Veranlagungszeitraum 2023\nIdentifikationsnummer 12 345 678 901\nSteuerklasse I\nBruttoarbeitslohn 48000\nLohnsteuer 6200",
+      "expectVirtualBaseline": true,
+      "expectProfileFields": ["idNr", "steuerklasse"]
+    }
+  ]
+}

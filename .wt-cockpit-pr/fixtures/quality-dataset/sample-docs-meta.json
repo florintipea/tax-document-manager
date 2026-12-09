@@ -1,0 +1,44 @@
+{
+  "fictional": true,
+  "year": 2024,
+  "documents": [
+    {
+      "name": "Lohnsteuerbescheinigung_2024_fiktiv.pdf",
+      "categoryName": "Gehaltsabrechnungen",
+      "taxCategory": "income",
+      "year": 2024,
+      "expectPlausibility": [],
+      "path": "anstellung"
+    },
+    {
+      "name": "Lohn_2023_wrong_year_hint.pdf",
+      "categoryName": "Gehaltsabrechnungen",
+      "year": 2024,
+      "expectPlausibility": ["year_vs_filename"],
+      "path": "anstellung"
+    },
+    {
+      "name": "mietvertrag-musterstrasse-12-2024.pdf",
+      "categoryName": "Mietverträge",
+      "taxCategory": "rental",
+      "year": 2024,
+      "propertyCluster": "musterstrasse-12",
+      "path": "vermietung"
+    },
+    {
+      "name": "nebenkosten-musterstrasse-12-2024.pdf",
+      "categoryName": "Nebenkostenabrechnung",
+      "taxCategory": "rental",
+      "year": 2024,
+      "propertyCluster": "musterstrasse-12",
+      "expectRelation": "property_year",
+      "path": "vermietung"
+    },
+    {
+      "name": "brutto-netto-mismatch-fiktiv.txt",
+      "extractedTextSample": "Brutto: 2.000,00 € Netto: 2.800,00 €",
+      "expectPlausibility": ["gross_net_mismatch"],
+      "path": "qa"
+    }
+  ]
+}
