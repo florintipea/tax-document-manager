@@ -9,6 +9,7 @@ import {
   mergeFieldCorrections,
   parseExtractionFromStored,
 } from "@/lib/documents/field-evidence";
+import { revealExtractedData } from "@/lib/documents/extracted-data-store";
 import { z } from "zod";
 
 export async function DELETE(
@@ -140,13 +141,12 @@ export async function GET(
     let plausibilityFlags: unknown[] = [];
     try {
       if (extractedData) {
-        const parsed =
-          typeof extractedData === "string"
-            ? JSON.parse(extractedData)
-            : extractedData;
+        const parsed = revealExtractedData(extractedData);
+        const nested = parsed.extractedData as
+          | Record<string, unknown>
+          | undefined;
         const flags =
-          parsed?.extractedData?.plausibilityFlags ||
-          parsed?.plausibilityFlags;
+          nested?.plausibilityFlags || parsed.plausibilityFlags;
         if (Array.isArray(flags)) plausibilityFlags = flags;
       }
     } catch {

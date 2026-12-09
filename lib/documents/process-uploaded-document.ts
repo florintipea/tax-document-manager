@@ -59,6 +59,18 @@ import {
   extractYearReliable,
   provisionalYearForStorage,
 } from '@/lib/documents/extract-year';
+import {
+  patchExtractedDataMeta,
+  revealExtractedData,
+  serializeExtractedDataForStore,
+  summarizeExtractedDataForLog,
+} from '@/lib/documents/extracted-data-store';
+import {
+  buildPageStatuses,
+  evaluateDocumentCompleteness,
+  resolveEvidenceExtractionMethod,
+  type PageExtractionStatus,
+} from '@/lib/documents/page-extraction-status';
 
 export type UploadProcessingPhase =
   | 'queued'
@@ -135,21 +147,15 @@ const DOCUMENT_SELECT = {
 
 function parseStoredAnalysis(raw: unknown): Record<string, unknown> {
   if (!raw) return {};
-  try {
-    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {};
-  } catch {
-    return {};
-  }
+  // Decrypt v2 protected store for authorized processing paths
+  return revealExtractedData(raw) as Record<string, unknown>;
 }
 
 export function readProcessingState(
   extractedData: unknown
 ): UploadProcessingState | null {
   const root = parseStoredAnalysis(extractedData);
-  const proc = root.processing;
+  const proc = root.processing ?? (root.meta as { processing?: unknown } | undefined)?.processing;
   if (!proc || typeof proc !== 'object' || Array.isArray(proc)) return null;
   const p = proc as Record<string, unknown>;
   if (typeof p.phase !== 'string' || typeof p.messageDe !== 'string') return null;
@@ -199,15 +205,15 @@ async function patchProcessing(
     ...processing,
     heartbeatAt: new Date().toISOString(),
   };
-  const root = {
-    ...parseStoredAnalysis(latest?.extractedData ?? existingRaw),
+  const existing = latest?.extractedData ?? existingRaw;
+  const extractedData = patchExtractedDataMeta(existing, {
     ...extra,
     processing: withHeartbeat,
-  };
+  });
   await db.document.update({
     where: { id: documentId },
     data: {
-      extractedData: JSON.stringify(root),
+      extractedData,
       extractionStatus:
         processing.phase === 'done'
           ? undefined
@@ -312,8 +318,14 @@ export async function processUploadedDocument(
   let extractedPagesProcessed: number | null = null;
   let extractionNote: string | null = null;
   let analysis: DocumentAnalysis;
-  let fileEncryptedAtRest = false;
+  const fileEncryptedAtRest = false;
   let ocrPartialOut: OcrPartialState | undefined;
+  let extractMethod: string | null = null;
+  let extractNoteCode: string | null = null;
+  let truncatedByPages = false;
+  let pageStatuses: PageExtractionStatus[] = [];
+  let documentFullyProcessed = false;
+  let evidenceMethod: 'pdf_text' | 'ocr' | 'hybrid' = 'pdf_text';
 
   try {
     try {
@@ -343,7 +355,51 @@ export async function processUploadedDocument(
       extractedPageCount = extracted.pageCount ?? null;
       extractedPagesProcessed = extracted.pagesProcessed ?? null;
       ocrPartialOut = extracted.ocrPartial;
+      extractMethod = extracted.method || null;
+      extractNoteCode = extracted.note || null;
+      truncatedByPages = extracted.truncatedByPages === true;
       extractionNote = extractionNoteSuggestion(extracted.note, language);
+
+      const ocrPageNums =
+        extracted.method === 'pdf_scan_ocr' || extracted.method === 'ocr'
+          ? extractedPages.map((p) => p.page)
+          : extracted.method === 'pdf'
+            ? []
+            : [];
+      pageStatuses = buildPageStatuses({
+        pageCount: Math.max(extractedPageCount || 0, extractedPages.length, 1),
+        pages: extractedPages,
+        ocrPages: ocrPageNums,
+        ocrPageLimit: extracted.ocrPageLimit,
+        processedUpTo: extractedPagesProcessed,
+      });
+
+      const completeness = evaluateDocumentCompleteness({
+        pageCount: extractedPageCount,
+        pagesProcessed: extractedPagesProcessed,
+        ocrPageLimit: extracted.ocrPageLimit,
+        truncatedByPages,
+        invocationComplete: extracted.complete !== false,
+        note: extracted.note,
+        method: extracted.method,
+        pageStatuses,
+        allPagesDigitalText:
+          extracted.method === 'pdf' &&
+          !truncatedByPages &&
+          (extractedPagesProcessed ?? 0) >= (extractedPageCount ?? 0),
+        ocrDisabledWithGaps:
+          extracted.note === 'pdf_scan_ocr_disabled' ||
+          extracted.note === 'ocr_disabled',
+        ocrFailed:
+          extracted.note === 'pdf_scan_ocr_failed' ||
+          extracted.note === 'ocr_failed',
+        mode: extracted.mode,
+      });
+      documentFullyProcessed = completeness.documentFullyProcessed;
+      evidenceMethod = resolveEvidenceExtractionMethod({
+        engineMethod: extracted.method,
+        pageStatuses,
+      });
 
       // Durable pause: more pages remain — save cursor and ask queue to continue
       if (extracted.complete === false && extracted.ocrPartial) {
@@ -356,21 +412,25 @@ export async function processUploadedDocument(
           ? protectPiiField(partialText.substring(0, 200_000))
           : null;
 
+        const latestRaw =
+          (
+            await db.document.findUnique({
+              where: { id: doc.id },
+              select: { extractedData: true },
+            })
+          )?.extractedData ?? doc.extractedData;
+
         await db.document.update({
           where: { id: doc.id },
           data: {
             extractionStatus: 'processing',
             ...(encryptedPartial ? { extractedText: encryptedPartial } : {}),
-            extractedData: JSON.stringify({
-              ...parseStoredAnalysis(
-                (
-                  await db.document.findUnique({
-                    where: { id: doc.id },
-                    select: { extractedData: true },
-                  })
-                )?.extractedData ?? doc.extractedData
-              ),
+            extractedData: patchExtractedDataMeta(latestRaw, {
               ocrPartial: partial,
+              pageStatuses,
+              documentFullyProcessed: false,
+              pageCount: pagesTotal,
+              pagesProcessed: pagesDone,
               processing: {
                 phase: 'ocr',
                 messageDe: msg,
@@ -436,7 +496,19 @@ export async function processUploadedDocument(
         fileName,
         extractedText,
         doc.mimeType,
-        { country, language, userId: doc.userId }
+        {
+          country,
+          language,
+          userId: doc.userId,
+          pages: extractedPages,
+          extractionMethod: evidenceMethod,
+          ocrQuality:
+            evidenceMethod === 'ocr' || evidenceMethod === 'hybrid'
+              ? truncatedByPages || extractNoteCode?.includes('fail')
+                ? 0.4
+                : 0.75
+              : null,
+        }
       );
       if (extractionNote) {
         analysis.suggestions = [
@@ -615,6 +687,42 @@ export async function processUploadedDocument(
       analysis.yearNeedsReview = yearHint.needsReview;
     }
 
+    // Re-evaluate completeness after analysis (OCR gaps / limits → partial, not ok)
+    const finalCompleteness = evaluateDocumentCompleteness({
+      pageCount: extractedPageCount,
+      pagesProcessed: extractedPagesProcessed,
+      truncatedByPages,
+      invocationComplete: true,
+      note: extractNoteCode,
+      method: extractMethod,
+      pageStatuses,
+      allPagesDigitalText:
+        extractMethod === 'pdf' &&
+        !truncatedByPages &&
+        (extractedPagesProcessed ?? 0) >= (extractedPageCount ?? 0),
+      ocrDisabledWithGaps:
+        extractNoteCode === 'pdf_scan_ocr_disabled' ||
+        extractNoteCode === 'ocr_disabled',
+      ocrFailed:
+        extractNoteCode === 'pdf_scan_ocr_failed' ||
+        extractNoteCode === 'ocr_failed',
+    });
+    documentFullyProcessed = finalCompleteness.documentFullyProcessed;
+
+    // Never claim "ok"/complete when pages remain unprocessed
+    if (
+      !documentFullyProcessed &&
+      analysis.extractionStatus === 'ok'
+    ) {
+      analysis.extractionStatus = 'partial';
+      if (analysis.extraction) {
+        analysis.extraction = {
+          ...analysis.extraction,
+          status: 'partial',
+        };
+      }
+    }
+
     analysis.extractedData = {
       ...(typeof analysis.extractedData === 'object' && analysis.extractedData
         ? analysis.extractedData
@@ -622,9 +730,17 @@ export async function processUploadedDocument(
       plausibilityFlags: prelimFlags,
       fileEncryptedAtRest,
       taxRelevance: relevance,
+      documentFullyProcessed,
+      pageStatuses,
+      pageCount: extractedPageCount,
+      pagesProcessed: extractedPagesProcessed,
+      truncatedByPages,
+      extractionMethod: evidenceMethod,
       processing: {
         phase: 'done' as const,
-        messageDe: 'Analyse fertig',
+        messageDe: documentFullyProcessed
+          ? 'Analyse fertig'
+          : 'Analyse teilweise — nicht alle Seiten verarbeitet',
         pagesDone: extractedPagesProcessed ?? undefined,
         pagesTotal: extractedPageCount ?? undefined,
         startedAt,
@@ -662,6 +778,41 @@ export async function processUploadedDocument(
       bescheidPreview?.sourceYear ||
       provisionalYearForStorage(yearHint);
 
+    const analysisRoot: Record<string, unknown> = {
+      isTaxRelevant: analysis.isTaxRelevant,
+      category: analysis.category,
+      taxCategory: analysis.taxCategory,
+      taxAmount: analysis.taxAmount,
+      year: analysis.year,
+      yearNeedsReview: analysis.yearNeedsReview,
+      confidence: analysis.confidence,
+      suggestions: analysis.suggestions,
+      sortMethod: analysis.sortMethod,
+      categoryLabelDe: analysis.categoryLabelDe,
+      extractionStatus:
+        analysis.extractionStatus ||
+        finalCompleteness.extractionStatus ||
+        'ok',
+      extraction: analysis.extraction,
+      extractedText: textForStore,
+      extractedData: analysis.extractedData,
+      documentFullyProcessed,
+      pageStatuses,
+      pageCount: extractedPageCount,
+      pagesProcessed: extractedPagesProcessed,
+      truncatedByPages,
+      extractionMethod: evidenceMethod,
+    };
+
+    const securedExtractedData = serializeExtractedDataForStore(analysisRoot);
+    if (process.env.NODE_ENV !== 'production') {
+      // Dev hygiene: ensure we never persist plaintext quotes/pages in JSON
+      console.info(
+        '[process-upload] extractedData store',
+        summarizeExtractedDataForLog(securedExtractedData)
+      );
+    }
+
     const updated = await db.document.update({
       where: { id: doc.id },
       data: {
@@ -678,9 +829,12 @@ export async function processUploadedDocument(
         taxCategory: analysis.taxCategory || null,
         categoryId,
         extractedText: encryptedExtract,
-        extractedData: JSON.stringify(analysis),
+        extractedData: securedExtractedData,
         aiConfidence: analysis.confidence || null,
-        extractionStatus: analysis.extractionStatus || 'ok',
+        extractionStatus:
+          analysis.extractionStatus ||
+          finalCompleteness.extractionStatus ||
+          'ok',
         tags: JSON.stringify(analysis.suggestions || []),
       },
       select: DOCUMENT_SELECT,

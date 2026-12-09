@@ -78,14 +78,18 @@ export function buildCockpitPotentialTips(input: {
     : null;
   const kids = Math.max(0, p.numberOfChildren ?? 0);
   const isEmployee = p.hasEmploymentIncome !== false;
-  const country = (p.country || 'DE').toUpperCase();
+  // RUN 2.1: no silent DE — missing/unknown country ≠ DE catalog tips
+  const country = (p.country || '').toUpperCase();
 
   if (country !== 'DE') {
     tips.push({
       id: 'country-partial',
-      titleDe: 'Länderspezifischer Katalog unvollständig',
-      bodyDe:
-        'Für Ihr Land sind Abzugs-Hinweise nur teilweise hinterlegt. Bitte prüfen Sie lokal übliche Nachweise — unverbindlich, keine Steuerberatung.',
+      titleDe: country
+        ? 'Länderspezifischer Katalog unvollständig'
+        : 'Steuerland nicht gesetzt',
+      bodyDe: country
+        ? `Für ${country} sind Abzugs-Hinweise nur teilweise hinterlegt — DE-Regeln werden nicht angewandt. Bitte lokal übliche Nachweise prüfen (unverbindlich, keine Steuerberatung).`
+        : 'Bitte Steuerland im Profil setzen. Ohne Land kein DE-Fallback auf den deutschen Abzugskatalog.',
       href: '/settings',
       priority: 'medium',
       theme: 'profile',

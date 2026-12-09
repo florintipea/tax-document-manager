@@ -47,7 +47,8 @@ export interface DeductibleCatalogEntry {
 }
 
 export interface CountryDeductibleCatalog {
-  country: TaxCountryCode;
+  /** Tax country or UNSUPPORTED when unresolved/unknown — never silent DE */
+  country: TaxCountryCode | 'UNSUPPORTED';
   completeness: DeductibleCatalogCompleteness;
   incompleteNoticeDe: string | null;
   entries: DeductibleCatalogEntry[];
@@ -56,7 +57,7 @@ export interface CountryDeductibleCatalog {
 }
 
 export interface DeductibleMatchResult {
-  country: TaxCountryCode;
+  country: TaxCountryCode | 'UNSUPPORTED';
   completeness: DeductibleCatalogCompleteness;
   entry: DeductibleCatalogEntry | null;
   bucket: DeductibleBucketId;

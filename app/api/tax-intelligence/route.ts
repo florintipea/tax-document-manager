@@ -9,6 +9,7 @@ import {
   PURPOSE_LABELS_DE,
   INTELLIGENCE_CONSENT_NOTICE_DE,
 } from '@/lib/tax/intelligence-consent';
+import { resolveCountryNoFallback } from '@/lib/tax/country-rule-registry';
 import {
   listPendingReviewKeys,
   parseProfileFieldMeta,
@@ -91,9 +92,18 @@ export async function GET(request: NextRequest) {
     }
 
     const consent = parseIntelligenceConsent(user.profileFieldMeta);
+    // Purpose-specific checks BEFORE any document / cockpit data access.
+    // Do NOT use umbrella hasTaxIntelligenceConsent to load everything.
+    const canOptimizer = hasPurposeConsent(consent, 'tax_optimization');
+    const canLearn = hasPurposeConsent(consent, 'learning_center');
+    const canSim = hasPurposeConsent(consent, 'scenario_simulator');
+    const canProfile = hasPurposeConsent(consent, 'personal_tax_profile');
+    const anyPersonalTi =
+      canOptimizer || canLearn || canSim || canProfile;
     const masterOn = hasTaxIntelligenceConsent(consent);
     const meta = parseProfileFieldMeta(user.profileFieldMeta);
     const pendingKeys = listPendingReviewKeys(meta);
+    const countryResolved = resolveCountryNoFallback(user.country);
 
     const legal = {
       bannerDe: TAX_INTELLIGENCE_BANNER_DE,
@@ -111,6 +121,12 @@ export async function GET(request: NextRequest) {
       consent,
       purposeLabelsDe: PURPOSE_LABELS_DE,
       taxIntelligenceEnabled: masterOn,
+      countryResolution: {
+        status: countryResolved.status,
+        code: countryResolved.code,
+        unresolved: countryResolved.unresolved,
+        unsupported: countryResolved.unsupported,
+      },
       legal,
       provenance: {
         flowDe: PROVENANCE_FLOW_DE,
@@ -130,89 +146,102 @@ export async function GET(request: NextRequest) {
           ])
         ),
       },
+      features: {
+        optimizer: canOptimizer,
+        learning: canLearn,
+        simulator: canSim,
+        personalizedHints: canProfile,
+        personalTaxProfile: canProfile,
+      },
     };
 
-    if (!masterOn) {
+    if (!anyPersonalTi) {
       return NextResponse.json({
         ...base,
-        features: {
-          optimizer: false,
-          learning: false,
-          simulator: false,
-          personalizedHints: false,
-          personalTaxProfile: false,
-        },
         messageDe:
-          'Personal Tax Intelligence ist optional. Bitte Einwilligung erteilen — Document Intelligence (Upload/OCR) bleibt ohne Einwilligung nutzbar.',
+          'Personal Tax Intelligence ist optional und zweckbezogen. Bitte Einwilligung für die gewünschten Zwecke erteilen — Document Intelligence (Upload/OCR) bleibt ohne Einwilligung nutzbar.',
       });
     }
 
-    const documents = await db.document.findMany({
-      where: { userId, year },
-      select: {
-        id: true,
-        name: true,
-        year: true,
-        taxAmount: true,
-        taxCategory: true,
-        taxRelevantStatus: true,
-        cockpitIncluded: true,
-        category: { select: { name: true } },
-      },
-      take: 500,
-      orderBy: { date: 'desc' },
-    });
+    // Load documents / cockpit ONLY when a purpose that needs them is granted
+    const needsDocs = canOptimizer || canProfile;
+    let documents: Array<{
+      id: string;
+      name: string | null;
+      year: number;
+      taxAmount: number | null;
+      taxCategory: string | null;
+      taxRelevantStatus: string | null;
+      cockpitIncluded: boolean | null;
+      category: { name: string } | null;
+    }> = [];
+    let cockpit: ReturnType<typeof buildLiveTaxCockpit> | null = null;
+    let buckets = emptyBucketTotals();
 
-    const cockpit = buildLiveTaxCockpit({
-      year,
-      country: user.country || 'DE',
-      documents: documents.map((d) => ({
-        id: d.id,
-        year: d.year,
-        taxAmount: d.taxAmount,
-        taxCategory: d.taxCategory,
-        categoryName: d.category?.name ?? null,
-        taxRelevantStatus: d.taxRelevantStatus,
-        cockpitIncluded: d.cockpitIncluded,
-        name: d.name,
-      })),
-      calculatorDraft: user.calculatorDraft,
-      steuerklasse: user.steuerklasse,
-      deFilingMode: user.deFilingMode,
-      spouseIncome: user.spouseIncome,
-      numberOfChildren: user.numberOfChildren,
-      religion: user.religion,
-      partnerReligion: user.partnerReligion,
-      hasEmploymentIncome: user.hasEmploymentIncome,
-      hasSelfEmployment: user.hasSelfEmployment,
-      hasCapitalIncome: user.hasCapitalIncome,
-      hasRentalIncome: user.hasRentalIncome,
-      isCrossBorder: user.isCrossBorder,
-    });
+    if (needsDocs) {
+      documents = await db.document.findMany({
+        where: { userId, year },
+        select: {
+          id: true,
+          name: true,
+          year: true,
+          taxAmount: true,
+          taxCategory: true,
+          taxRelevantStatus: true,
+          cockpitIncluded: true,
+          category: { select: { name: true } },
+        },
+        take: 500,
+        orderBy: { date: 'desc' },
+      });
 
-    const buckets = {
-      ...emptyBucketTotals(),
-      werbungskosten: cockpit.deductionTotals.werbungskosten,
-      sonderausgaben: cockpit.deductionTotals.sonderausgaben,
-      aussergewoehnlicheBelastungen:
-        cockpit.deductionTotals.aussergewoehnlicheBelastungen,
-      vorsorge: cockpit.deductionTotals.vorsorge,
-      haushaltsnahe: cockpit.deductionTotals.haushaltsnahe,
-      handwerker: cockpit.deductionTotals.handwerker,
-      kinderbetreuung: cockpit.deductionTotals.kinderbetreuung,
-      vermietung: cockpit.deductionTotals.vermietung,
-      spenden: cockpit.deductionTotals.spenden,
-    };
+      cockpit = buildLiveTaxCockpit({
+        year,
+        // No silent DE: pass null when unresolved — cockpit treats honestly
+        country: countryResolved.code,
+        documents: documents.map((d) => ({
+          id: d.id,
+          year: d.year,
+          taxAmount: d.taxAmount,
+          taxCategory: d.taxCategory,
+          categoryName: d.category?.name ?? null,
+          taxRelevantStatus: d.taxRelevantStatus ?? null,
+          cockpitIncluded: d.cockpitIncluded === true,
+          name: d.name ?? undefined,
+        })),
+        calculatorDraft: user.calculatorDraft,
+        steuerklasse: user.steuerklasse,
+        deFilingMode: user.deFilingMode,
+        spouseIncome: user.spouseIncome,
+        numberOfChildren: user.numberOfChildren,
+        religion: user.religion,
+        partnerReligion: user.partnerReligion,
+        hasEmploymentIncome: user.hasEmploymentIncome,
+        hasSelfEmployment: user.hasSelfEmployment,
+        hasCapitalIncome: user.hasCapitalIncome,
+        hasRentalIncome: user.hasRentalIncome,
+        isCrossBorder: user.isCrossBorder,
+      });
 
-    const canOptimizer = hasPurposeConsent(consent, 'tax_optimization');
-    const canLearn = hasPurposeConsent(consent, 'learning_center');
-    const canSim = hasPurposeConsent(consent, 'scenario_simulator');
-    const canProfile = hasPurposeConsent(consent, 'personal_tax_profile');
+      buckets = {
+        ...emptyBucketTotals(),
+        werbungskosten: cockpit.deductionTotals.werbungskosten,
+        sonderausgaben: cockpit.deductionTotals.sonderausgaben,
+        aussergewoehnlicheBelastungen:
+          cockpit.deductionTotals.aussergewoehnlicheBelastungen,
+        vorsorge: cockpit.deductionTotals.vorsorge,
+        haushaltsnahe: cockpit.deductionTotals.haushaltsnahe,
+        handwerker: cockpit.deductionTotals.handwerker,
+        kinderbetreuung: cockpit.deductionTotals.kinderbetreuung,
+        vermietung: cockpit.deductionTotals.vermietung,
+        spenden: cockpit.deductionTotals.spenden,
+      };
+    }
 
     const optimization = canOptimizer
       ? runOptimizationEngine({
           profile: {
-            country: user.country,
+            country: countryResolved.code,
             hasEmploymentIncome: user.hasEmploymentIncome,
             hasSelfEmployment: user.hasSelfEmployment,
             hasCapitalIncome: user.hasCapitalIncome,
@@ -223,10 +252,10 @@ export async function GET(request: NextRequest) {
             steuerklasse: user.steuerklasse,
             religion: user.religion,
             partnerReligion: user.partnerReligion,
-            incomeMissing: cockpit.financeStory.totalIncome == null,
+            incomeMissing: cockpit?.financeStory.totalIncome == null,
           },
           buckets,
-          totalIncome: cockpit.financeStory.totalIncome,
+          totalIncome: cockpit?.financeStory.totalIncome ?? null,
           confirmedDocCount: documents.filter(
             (d) => d.taxRelevantStatus === 'relevant'
           ).length,
@@ -241,50 +270,49 @@ export async function GET(request: NextRequest) {
       ? { disclaimerDe: LEARNING_DISCLAIMER_DE, cards: listLearningCards() }
       : null;
 
-    const baseCalc = buildBaseInputFromDraft({
-      country: user.country,
-      year,
-      calculatorDraft: user.calculatorDraft,
-      steuerklasse: user.steuerklasse,
-      deFilingMode: user.deFilingMode,
-      spouseIncome: user.spouseIncome,
-    });
+    const baseCalc = canSim
+      ? buildBaseInputFromDraft({
+          country: countryResolved.code || user.country,
+          year,
+          calculatorDraft: user.calculatorDraft,
+          steuerklasse: user.steuerklasse,
+          deFilingMode: user.deFilingMode,
+          spouseIncome: user.spouseIncome,
+        })
+      : null;
 
     return NextResponse.json({
       ...base,
-      features: {
-        optimizer: canOptimizer,
-        learning: canLearn,
-        simulator: canSim,
-        personalizedHints: canProfile,
-        personalTaxProfile: canProfile,
-      },
-      profileSummary: {
-        name: [user.vorname, user.nachname].filter(Boolean).join(' ') || null,
-        steuerklasse: user.steuerklasse,
-        deFilingMode: user.deFilingMode,
-        numberOfChildren: user.numberOfChildren,
-        hasEmploymentIncome: user.hasEmploymentIncome,
-        hasRentalIncome: user.hasRentalIncome,
-        isCrossBorder: user.isCrossBorder,
-        pendingReviewCount: pendingKeys.length,
-      },
-      optimization,
-      learning,
-      simulator: canSim
+      profileSummary: canProfile
         ? {
-            disclaimerDe: SIMULATOR_DISCLAIMER_DE,
-            baselineIncome: baseCalc.income,
-            baselineTaxWithheld: baseCalc.taxWithheld,
-            baselineWerbungskosten:
-              baseCalc.deductions.find((d) => d.id === 'werbungskosten')
-                ?.amount ?? 0,
-            baselineHomeoffice:
-              baseCalc.deductions.find((d) => d.id === 'homeoffice')?.amount ??
-              0,
+            name:
+              [user.vorname, user.nachname].filter(Boolean).join(' ') || null,
+            steuerklasse: user.steuerklasse,
+            deFilingMode: user.deFilingMode,
+            numberOfChildren: user.numberOfChildren,
+            hasEmploymentIncome: user.hasEmploymentIncome,
+            hasRentalIncome: user.hasRentalIncome,
+            isCrossBorder: user.isCrossBorder,
+            pendingReviewCount: pendingKeys.length,
           }
         : null,
-      cockpitHref: '/dashboard#steuer-cockpit',
+      optimization,
+      learning,
+      simulator:
+        canSim && baseCalc
+          ? {
+              disclaimerDe: SIMULATOR_DISCLAIMER_DE,
+              baselineIncome: baseCalc.income,
+              baselineTaxWithheld: baseCalc.taxWithheld,
+              baselineWerbungskosten:
+                baseCalc.deductions.find((d) => d.id === 'werbungskosten')
+                  ?.amount ?? 0,
+              baselineHomeoffice:
+                baseCalc.deductions.find((d) => d.id === 'homeoffice')
+                  ?.amount ?? 0,
+            }
+          : null,
+      cockpitHref: canProfile || canOptimizer ? '/dashboard#steuer-cockpit' : null,
       settingsHref: '/settings',
     });
   } catch (error) {

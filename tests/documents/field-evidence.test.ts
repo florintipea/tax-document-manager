@@ -19,14 +19,15 @@ describe('field-evidence', () => {
     expect(pages).toEqual(['Seite eins', 'Seite zwei']);
   });
 
-  it('finds quote + page for an amount in content', () => {
+  it('finds quote but null page when only soft-split text (no PDF pages)', () => {
     const text = 'Lohnabrechnung\nBrutto 1.234,56 €\nNetto …';
     const ev = findEvidenceInText(text, 1234.56, 'lohn.pdf');
     expect(ev?.source).toBe('content');
-    expect(ev?.page).toBe(1);
-    expect(ev?.pageNumber).toBe(1);
+    // P1-3: splitTextIntoPages must NOT invent PDF page numbers
+    expect(ev?.page).toBeNull();
+    expect(ev?.pageNumber).toBeNull();
     expect(ev?.quote).toMatch(/1\.234,56/);
-    expect(ev?.bbox?.x).toBeNull();
+    expect(ev?.bbox).toBeNull();
   });
 
   it('uses original PDF page numbers when pages[] provided', () => {
@@ -80,6 +81,10 @@ describe('field-evidence', () => {
       fileName: 'lohn.pdf',
       documentId: 'doc-abc',
       extractedText: 'Lohnsteuerbescheinigung 2024 Betrag 500,00 EUR',
+      pages: [
+        { page: 1, text: 'Lohnsteuerbescheinigung 2024 Betrag 500,00 EUR' },
+      ],
+      extractionMethod: 'pdf_text',
       year: 2024,
       taxAmount: 500,
       category: 'Gehaltsabrechnungen',
@@ -94,6 +99,7 @@ describe('field-evidence', () => {
     expect(payload.fields.length).toBe(5);
     const yearField = payload.fields.find((f) => f.key === 'year');
     expect(yearField?.evidence?.source).toBe('content');
+    expect(yearField?.evidence?.page).toBe(1);
     expect(yearField?.factors?.modelConfidence).toBeTypeOf('number');
     expect(yearField?.factors?.evidenceAvailability).toBe('full');
     expect(parseExtractionFieldsPayload(payload)).not.toBeNull();

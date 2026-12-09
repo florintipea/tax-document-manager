@@ -163,7 +163,8 @@ function num(v: unknown): number {
 export function buildDeductibleLimitHint(
   input: BuildLimitHintInput
 ): DeductibleLimitHint | null {
-  const country = (input.country || 'DE').toUpperCase();
+  // RUN 2.1: missing/unknown ≠ DE — never apply DE limit rules via silent fallback
+  const country = (input.country || '').toUpperCase();
   const rule = DE_BUCKET_LIMIT_RULES[input.bucket];
   if (!rule) return null;
 
@@ -177,10 +178,12 @@ export function buildDeductibleLimitHint(
     return {
       bucket: input.bucket,
       titleDe: rule.titleDe,
-      ruleNoteDe: `${rule.ruleNoteDe} (Landeskatalog unvollständig — DE-Orientierung.)`,
+      ruleNoteDe: country
+        ? `Keine DE-Grenzen für ${country} — DE-Regeln werden nicht angewandt.`
+        : 'Steuerland nicht gesetzt — kein DE-Fallback auf Grenzregeln.',
       estimateNoteDe:
         'Für dieses Land ist die Grenzenschätzung noch nicht hinterlegt.',
-      missingDataNoteDe: 'Katalog Stub/Partial — bitte lokal prüfen.',
+      missingDataNoteDe: 'Kein DE-Fallback — bitte lokal prüfen.',
       disclaimerDe: LIMIT_HINT_DISCLAIMER_DE,
       estimated: false,
       thresholdOrCapEur: null,

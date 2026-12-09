@@ -2,10 +2,17 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireSessionUserId } from '@/lib/auth/session';
 import { db } from '@/lib/db/client';
 import { buildLiveTaxCockpit } from '@/lib/tax/live-cockpit';
+import {
+  hasPurposeConsent,
+  parseIntelligenceConsent,
+} from '@/lib/tax/intelligence-consent';
+import { resolveCountryNoFallback } from '@/lib/tax/country-rule-registry';
 
 /**
  * GET /api/dashboard/cockpit?year=2025
  * Live personal tax cockpit — unofficial draft from confirmed docs + profile + calculator.
+ * RUN 2.1: purpose-specific consent BEFORE loading documents (personal_tax_profile).
+ * Document Intelligence upload/OCR remains usable without this consent.
  */
 export async function GET(request: NextRequest) {
   try {
@@ -22,25 +29,45 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Invalid year' }, { status: 400 });
     }
 
-    const [user, documents, baseline] = await Promise.all([
-      db.user.findUnique({
-        where: { id: userId },
-        select: {
-          country: true,
-          calculatorDraft: true,
-          steuerklasse: true,
-          deFilingMode: true,
-          spouseIncome: true,
-          numberOfChildren: true,
-          religion: true,
-          partnerReligion: true,
-          hasEmploymentIncome: true,
-          hasSelfEmployment: true,
-          hasCapitalIncome: true,
-          hasRentalIncome: true,
-          isCrossBorder: true,
-        },
-      }),
+    const user = await db.user.findUnique({
+      where: { id: userId },
+      select: {
+        country: true,
+        calculatorDraft: true,
+        steuerklasse: true,
+        deFilingMode: true,
+        spouseIncome: true,
+        numberOfChildren: true,
+        religion: true,
+        partnerReligion: true,
+        hasEmploymentIncome: true,
+        hasSelfEmployment: true,
+        hasCapitalIncome: true,
+        hasRentalIncome: true,
+        isCrossBorder: true,
+        profileFieldMeta: true,
+      },
+    });
+
+    if (!user) {
+      return NextResponse.json({ error: 'User not found' }, { status: 404 });
+    }
+
+    const consent = parseIntelligenceConsent(user.profileFieldMeta);
+    // Consent BEFORE document access — revoke is immediate on next request
+    if (!hasPurposeConsent(consent, 'personal_tax_profile')) {
+      return NextResponse.json({
+        cockpit: null,
+        consentRequired: true,
+        purpose: 'personal_tax_profile',
+        messageDe:
+          'Persönliches Steuer-Cockpit erfordert Einwilligung (Personal Tax Profile). Document Intelligence (Upload/OCR) bleibt ohne diese Einwilligung nutzbar.',
+      });
+    }
+
+    const countryResolved = resolveCountryNoFallback(user.country);
+
+    const [documents, baseline] = await Promise.all([
       db.document.findMany({
         where: { userId, year },
         select: {
@@ -61,13 +88,9 @@ export async function GET(request: NextRequest) {
       }),
     ]);
 
-    if (!user) {
-      return NextResponse.json({ error: 'User not found' }, { status: 404 });
-    }
-
     const cockpit = buildLiveTaxCockpit({
       year,
-      country: user.country || 'DE',
+      country: countryResolved.code,
       documents: documents.map((d) => ({
         id: d.id,
         year: d.year,
@@ -75,7 +98,7 @@ export async function GET(request: NextRequest) {
         taxCategory: d.taxCategory,
         categoryName: d.category?.name ?? null,
         taxRelevantStatus: d.taxRelevantStatus,
-        cockpitIncluded: d.cockpitIncluded,
+        cockpitIncluded: d.cockpitIncluded === true,
         name: d.name,
       })),
       calculatorDraft: user.calculatorDraft,
@@ -102,7 +125,15 @@ export async function GET(request: NextRequest) {
         : null,
     });
 
-    return NextResponse.json({ cockpit });
+    return NextResponse.json({
+      cockpit,
+      countryResolution: {
+        status: countryResolved.status,
+        code: countryResolved.code,
+        unresolved: countryResolved.unresolved,
+        unsupported: countryResolved.unsupported,
+      },
+    });
   } catch (error) {
     console.error('Cockpit GET error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });

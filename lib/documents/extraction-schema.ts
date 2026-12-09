@@ -174,11 +174,54 @@ export function clampConfidence(value: unknown, fallback = 0.5): number {
   return n;
 }
 
+/** Field-type validation for amounts / years / booleans (RUN 2.1 P1-4). */
+export function validateExtractedFieldType(
+  key: string,
+  value: unknown
+): 'pass' | 'fail' | 'skipped' {
+  if (value === null || value === undefined || value === '') return 'skipped';
+  if (key === 'year') {
+    const n = typeof value === 'number' ? value : Number(value);
+    if (!Number.isInteger(n) || n < 1990 || n > 2100) return 'fail';
+    return 'pass';
+  }
+  if (
+    key === 'taxAmount' ||
+    key === 'employmentIncome' ||
+    key === 'summeEinkuenfte' ||
+    key === 'taxWithheld' ||
+    key === 'kirchensteuer' ||
+    key === 'solidaritaetszuschlag' ||
+    key === 'festgesetzteEinkommensteuer' ||
+    key === 'vorauszahlungen' ||
+    key === 'sonderausgaben' ||
+    key === 'werbungskosten' ||
+    key === 'erstattungOderNachzahlung' ||
+    key === 'zuVersteuerndesEinkommen' ||
+    key === 'verspaetungszuschlag' ||
+    key === 'nachzahlungszinsen' ||
+    key === 'spouseIncome' ||
+    key === 'foreignWithholdingTax'
+  ) {
+    const n = typeof value === 'number' ? value : Number(value);
+    if (!Number.isFinite(n) || n < 0) return 'fail';
+    return 'pass';
+  }
+  if (key === 'isTaxRelevant') {
+    return typeof value === 'boolean' ? 'pass' : 'fail';
+  }
+  if (typeof value === 'string' && value.trim().length > 0) return 'pass';
+  if (typeof value === 'number' && Number.isFinite(value)) return 'pass';
+  if (typeof value === 'boolean') return 'pass';
+  return 'fail';
+}
+
 export function deriveFieldReviewStatus(input: {
   value: unknown;
   confidence: number;
   factors?: FieldConfidenceFactors | null;
   userConfirmed?: boolean;
+  fieldKey?: string;
 }): FieldReviewStatus {
   if (input.userConfirmed || input.factors?.userConfirmation) {
     return 'confirmed';
@@ -187,6 +230,19 @@ export function deriveFieldReviewStatus(input: {
     return 'unknown';
   }
   if (input.factors?.extractionValidation === 'fail') {
+    return 'needs_review';
+  }
+  if (
+    input.fieldKey &&
+    validateExtractedFieldType(input.fieldKey, input.value) === 'fail'
+  ) {
+    return 'needs_review';
+  }
+  // Low OCR quality → needs_review (do not auto-use)
+  if (
+    input.factors?.ocrQuality != null &&
+    input.factors.ocrQuality < 0.45
+  ) {
     return 'needs_review';
   }
   if (
@@ -226,12 +282,28 @@ export function isUsableForTaxCalc(field: {
     });
   if (status === 'unknown' || status === 'needs_review') return false;
   if (field.factors?.extractionValidation === 'fail') return false;
+  if (
+    field.factors?.ocrQuality != null &&
+    field.factors.ocrQuality < 0.45 &&
+    !field.factors.userConfirmation
+  ) {
+    return false;
+  }
   // Never trust modelConfidence alone
   if (
     field.factors &&
     field.factors.modelConfidence != null &&
     field.factors.evidenceAvailability === 'none' &&
     !field.factors.userConfirmation
+  ) {
+    return false;
+  }
+  // All five factors must not collapse to a single AI score for tax calc
+  if (
+    field.factors &&
+    !field.factors.userConfirmation &&
+    field.factors.extractionValidation === 'skipped' &&
+    field.factors.evidenceAvailability === 'none'
   ) {
     return false;
   }

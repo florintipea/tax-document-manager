@@ -10,6 +10,7 @@ import {
   extractableFieldKeySchema,
   isUsableForTaxCalc,
   parseExtractionFieldsPayload,
+  validateExtractedFieldType,
   type ExtractionMethod,
   type FieldConfidenceFactors,
   type FieldReviewStatus,
@@ -185,14 +186,15 @@ export function findEvidenceInText(
 
   const needleLower = search.toLowerCase();
 
-  const searchPages: EvidencePage[] =
-    pages && pages.length > 0
-      ? pages.map((p) => ({ page: p.page, text: p.text || '' }))
-      : splitTextIntoPages(text).map((t, i) => ({ page: i + 1, text: t }));
+  const hasAuthoritativePages = Boolean(pages && pages.length > 0);
+  const hasFormFeed = text.includes('\f');
+  // splitTextIntoPages is ONLY for search windows — never as PDF page numbers
+  // unless form-feed or caller-supplied real PDF pages.
+  const searchPages: EvidencePage[] = hasAuthoritativePages
+    ? pages!.map((p) => ({ page: p.page, text: p.text || '' }))
+    : splitTextIntoPages(text).map((t, i) => ({ page: i + 1, text: t }));
 
-  // Only trust page numbers when caller provided real PDF pages OR form-feed splits.
-  // Heuristic soft splits still get page indices but bbox stays null.
-  const pagesAreAuthoritative = Boolean(pages && pages.length > 0);
+  const pagesAreAuthoritative = hasAuthoritativePages || hasFormFeed;
 
   for (const p of searchPages) {
     const pageText = p.text;
@@ -201,7 +203,8 @@ export function findEvidenceInText(
       const start = Math.max(0, idx - 40);
       const end = Math.min(pageText.length, idx + search.length + 40);
       const quote = pageText.slice(start, end).replace(/\s+/g, ' ').trim();
-      const pageNum = pagesAreAuthoritative || text.includes('\f') ? p.page : p.page;
+      // Unknown page → null (do not invent from soft text splits)
+      const pageNum = pagesAreAuthoritative ? p.page : null;
       return {
         page: pageNum,
         pageNumber: pageNum,
@@ -212,14 +215,17 @@ export function findEvidenceInText(
         source: 'content',
         extractionMethod,
         // Coordinates unknown until a layout-aware extractor exists
-        bbox: {
-          pageNumber: pageNum,
-          x: null,
-          y: null,
-          width: null,
-          height: null,
-          unit: 'unknown',
-        },
+        bbox:
+          pageNum != null
+            ? {
+                pageNumber: pageNum,
+                x: null,
+                y: null,
+                width: null,
+                height: null,
+                unit: 'unknown' as const,
+              }
+            : null,
       };
     }
   }
@@ -343,6 +349,7 @@ export function buildEvidenceLinksForPayload(
 export function buildExtractionFields(input: {
   fileName: string;
   extractedText?: string | null;
+  /** Real PDF pages only — never soft-split indices as page numbers */
   pages?: EvidencePage[] | null;
   documentId?: string | null;
   year?: number | null;
@@ -352,6 +359,7 @@ export function buildExtractionFields(input: {
   isTaxRelevant?: boolean;
   overallConfidence?: number | null;
   sortMethod?: 'ai' | 'rules';
+  /** pdf_text | ocr | hybrid — must match how text was obtained */
   extractionMethod?: ExtractionMethod;
   ocrQuality?: number | null;
   modelConfidence?: number | null;
@@ -417,10 +425,12 @@ export function buildExtractionFields(input: {
           ? 'partial'
           : 'none';
 
+    const extractionValidation = validateExtractedFieldType(key, value);
+
     const factors = buildConfidenceFactors({
       modelConfidence: input.modelConfidence ?? input.overallConfidence ?? null,
       ocrQuality: input.ocrQuality ?? null,
-      extractionValidation: value == null ? 'skipped' : 'pass',
+      extractionValidation,
       evidenceAvailability,
       userConfirmation: false,
     });
@@ -429,6 +439,7 @@ export function buildExtractionFields(input: {
       value,
       confidence,
       factors,
+      fieldKey: key,
     });
 
     return {
@@ -565,23 +576,24 @@ export function parseExtractionFromStored(
   extractedData: unknown
 ): ExtractionFieldsPayload | null {
   if (!extractedData) return null;
-  let obj: Record<string, unknown>;
-  if (typeof extractedData === 'string') {
-    try {
-      obj = JSON.parse(extractedData);
-    } catch {
-      return null;
-    }
-  } else if (typeof extractedData === 'object') {
-    obj = extractedData as Record<string, unknown>;
-  } else {
-    return null;
-  }
+  // Lazy import avoids circular deps with extracted-data-store → field types
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { revealExtractedData } = require('@/lib/documents/extracted-data-store') as {
+    revealExtractedData: (raw: unknown) => Record<string, unknown>;
+  };
+  const obj = revealExtractedData(extractedData);
+  if (!obj || typeof obj !== 'object') return null;
 
-  const strict = parseExtractionFieldsPayload(obj.extraction);
+  const nested = obj.extractedData as Record<string, unknown> | undefined;
+  const candidate =
+    obj.extraction ??
+    nested?.extraction ??
+    null;
+
+  const strict = parseExtractionFieldsPayload(candidate);
   if (strict) return strict as ExtractionFieldsPayload;
 
-  const extraction = obj.extraction as ExtractionFieldsPayload | undefined;
+  const extraction = candidate as ExtractionFieldsPayload | undefined;
   if (extraction?.fields && Array.isArray(extraction.fields)) {
     const repaired = parseExtractionFieldsPayload(extraction);
     return (repaired as ExtractionFieldsPayload) || extraction;

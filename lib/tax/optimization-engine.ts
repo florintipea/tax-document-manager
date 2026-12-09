@@ -124,8 +124,10 @@ export function runOptimizationEngine(input: {
   /** Optional: only include themes matching these buckets */
   focusBuckets?: DeductibleBucketId[];
 }): OptimizationEngineResult {
-  const country = (input.profile.country || 'DE').toUpperCase();
-  const catalog = getDeductibleCatalog(country);
+  // RUN 2.1: no silent DE fallback — unresolved/unsupported get empty catalog
+  const countryRaw = input.profile.country;
+  const country = (countryRaw || '').toUpperCase() || 'UNRESOLVED';
+  const catalog = getDeductibleCatalog(countryRaw);
 
   const tips = buildCockpitPotentialTips({
     profile: input.profile,
@@ -216,7 +218,9 @@ export function runOptimizationEngine(input: {
       : [
           OPTIMIZATION_ENGINE_DISCLAIMER_DE,
           catalog.incompleteNoticeDe ||
-            `Kein vollständiger Abzugskatalog für ${country} — DE-Regeln werden nicht angewandt.`,
+            (country === 'UNRESOLVED'
+              ? 'Steuerland nicht gesetzt — kein DE-Fallback.'
+              : `Kein vollständiger Abzugskatalog für ${country} — DE-Regeln werden nicht angewandt.`),
         ]
           .filter(Boolean)
           .join(' ');

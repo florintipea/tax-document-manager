@@ -76,6 +76,7 @@ describe('Apotheke classification + impact', () => {
       taxRelevantStatus: 'relevant',
       cockpitIncluded: true,
       marginalRate: 0.3,
+      country: 'DE',
     });
     expect(impact.amountMissing).toBe(false);
     expect(impact.deductionIncrease).toBe(24.9);

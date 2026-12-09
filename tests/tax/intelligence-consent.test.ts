@@ -101,4 +101,17 @@ describe('intelligence consent', () => {
     expect(c.productImprovement).toBe(false);
     expect(c.personalizedHints).toBe(false);
   });
+
+  it('purpose-specific grants do not umbrella-load other purposes (P1-5)', () => {
+    const meta = mergeIntelligenceConsentIntoMeta(null, {
+      purposes: { learning_center: true },
+    });
+    const c = parseIntelligenceConsent(meta);
+    expect(hasPurposeConsent(c, 'learning_center')).toBe(true);
+    expect(hasPurposeConsent(c, 'personal_tax_profile')).toBe(false);
+    expect(hasPurposeConsent(c, 'tax_optimization')).toBe(false);
+    // Umbrella true because one purpose granted — callers must still check purposes
+    expect(hasTaxIntelligenceConsent(c)).toBe(true);
+    expect(documentIntelligenceRequiresConsent()).toBe(false);
+  });
 });

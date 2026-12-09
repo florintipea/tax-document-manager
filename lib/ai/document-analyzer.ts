@@ -57,6 +57,12 @@ interface AnalyzeOptions {
   language?: string;
   /** When set, may use the user's own AI keys (BYO). Guest/omit → rules only. */
   userId?: string;
+  /** Real PDF pages (1-based) — never soft-split text indices */
+  pages?: Array<{ page: number; text: string }> | null;
+  /** How text was obtained: pdf_text | ocr | hybrid */
+  extractionMethod?: 'pdf_text' | 'ocr' | 'hybrid';
+  /** OCR quality estimate 0–1 when OCR contributed */
+  ocrQuality?: number | null;
 }
 
 export class DocumentAnalyzer {
@@ -71,12 +77,12 @@ export class DocumentAnalyzer {
     try {
       const userId = options.userId?.trim();
       if (!userId) {
-        return this.fallbackAnalysis(fileName, country, fileContent);
+        return this.fallbackAnalysis(fileName, country, fileContent, options);
       }
 
       const aiService = await getUserOwnedAIServiceOrNull(userId);
       if (!aiService) {
-        return this.fallbackAnalysis(fileName, country, fileContent);
+        return this.fallbackAnalysis(fileName, country, fileContent, options);
       }
 
       const categoryHint =
@@ -128,14 +134,14 @@ ${untrustedBlock}`;
       try {
         const jsonMatch = response.message.match(/\{[\s\S]*\}/);
         if (!jsonMatch) {
-          return this.fallbackAnalysis(fileName, country, fileContent);
+          return this.fallbackAnalysis(fileName, country, fileContent, options);
         }
         analysisJson = parseAiExtractionJson(JSON.parse(jsonMatch[0]));
         if (!analysisJson) {
-          return this.fallbackAnalysis(fileName, country, fileContent);
+          return this.fallbackAnalysis(fileName, country, fileContent, options);
         }
       } catch {
-        return this.fallbackAnalysis(fileName, country, fileContent);
+        return this.fallbackAnalysis(fileName, country, fileContent, options);
       }
 
       const belegCategory =
@@ -293,11 +299,12 @@ ${untrustedBlock}`;
         base,
         fileName,
         fileContent,
-        bescheidBreakdown?.detected ? bescheidBreakdown.fields : undefined
+        bescheidBreakdown?.detected ? bescheidBreakdown.fields : undefined,
+        options
       );
     } catch (error) {
       console.error('Document analysis error:', error);
-      return this.fallbackAnalysis(fileName, country, fileContent);
+      return this.fallbackAnalysis(fileName, country, fileContent, options);
     }
   }
 
@@ -310,7 +317,8 @@ ${untrustedBlock}`;
       key: string;
       labelDe: string;
       value: number | null;
-    }>
+    }>,
+    options: AnalyzeOptions = {}
   ): DocumentAnalysis {
     const bescheidAmounts = bescheidAmountFields?.map((f) => ({
       key: f.key as ExtractableFieldKey,
@@ -320,6 +328,10 @@ ${untrustedBlock}`;
     const extraction = buildExtractionFields({
       fileName,
       extractedText: fileContent,
+      pages: options.pages,
+      extractionMethod: options.extractionMethod || 'pdf_text',
+      ocrQuality: options.ocrQuality ?? null,
+      modelConfidence: analysis.confidence,
       year: analysis.yearNeedsReview ? null : analysis.year,
       taxAmount: analysis.taxAmount,
       category: analysis.category,
@@ -340,6 +352,7 @@ ${untrustedBlock}`;
               confidence: Math.min(f.confidence, 0.35),
               evidence: {
                 page: null,
+                pageNumber: null,
                 quote: 'Jahr unbekannt — bitte prüfen',
                 source: 'inferred' as const,
               },
@@ -360,6 +373,7 @@ ${untrustedBlock}`;
         extraction,
         extractionStatus: extraction.status,
         sortMethod: analysis.sortMethod,
+        extractionMethod: options.extractionMethod || 'pdf_text',
         yearNeedsReview: analysis.yearNeedsReview === true,
         ...(bescheidAmountFields?.length
           ? {
@@ -374,7 +388,8 @@ ${untrustedBlock}`;
   private static fallbackAnalysis(
     fileName: string,
     country: string,
-    fileContent?: string
+    fileContent?: string,
+    options: AnalyzeOptions = {}
   ): DocumentAnalysis {
     if (country === 'DE') {
       const sorted = classifyBelegRules(fileName, fileContent);
@@ -422,7 +437,8 @@ ${untrustedBlock}`;
         base,
         fileName,
         fileContent,
-        bescheidBreakdown.detected ? bescheidBreakdown.fields : undefined
+        bescheidBreakdown.detected ? bescheidBreakdown.fields : undefined,
+        options
       );
     }
 
@@ -450,7 +466,7 @@ ${untrustedBlock}`;
       ],
       sortMethod: 'rules',
     };
-    return this.withExtraction(base, fileName, fileContent);
+    return this.withExtraction(base, fileName, fileContent, undefined, options);
   }
 
   private static isTaxRelevantTextUs(text: string): boolean {

@@ -1,9 +1,11 @@
 /**
  * Country-aware deductible catalog resolver.
  * DE = structured; other countries = stub/partial with incomplete notice.
+ * RUN 2.1: NO silent DE fallback for unknown/missing — use CountryRuleRegistry.
  */
 
 import type { TaxCountryCode } from '@/lib/tax/country-config';
+import { resolveCountryNoFallback } from '@/lib/tax/country-rule-registry';
 import { DE_DEDUCTIBLE_CATALOG } from '@/lib/tax/deductible-catalog/de';
 import {
   AT_DEDUCTIBLE_CATALOG,
@@ -75,18 +77,45 @@ export const DEDUCTIBLE_BUCKET_CAVEATS_DE: Partial<
   vermietung_verpachtung: 'Anlage V zuordnen — bitte prüfen.',
 };
 
+/**
+ * @deprecated Prefer resolveCatalogCountry — does not invent DE for unknown codes.
+ * Kept for legacy callers that still expect a TaxCountryCode; returns null when unresolved/unsupported.
+ */
 export function normalizeTaxCountry(
   country?: string | null
-): TaxCountryCode {
-  const c = (country || 'DE').toUpperCase();
-  if (c in CATALOGS) return c as TaxCountryCode;
-  return 'DE';
+): TaxCountryCode | null {
+  const resolved = resolveCountryNoFallback(country);
+  if (resolved.status !== 'resolved') return null;
+  if (resolved.code in CATALOGS) return resolved.code as TaxCountryCode;
+  return null;
 }
+
+const UNSUPPORTED_CATALOG: CountryDeductibleCatalog = {
+  country: 'UNSUPPORTED',
+  completeness: 'stub',
+  disclaimerDe:
+    'Kein Abzugskatalog: Land unbekannt oder nicht unterstützt. DE-Regeln werden nicht angewandt.',
+  incompleteNoticeDe:
+    'Land unresolved/unsupported — kein DE-Fallback auf den deutschen Abzugskatalog.',
+  entries: [],
+};
 
 export function getDeductibleCatalog(
   country?: string | null
 ): CountryDeductibleCatalog {
-  return CATALOGS[normalizeTaxCountry(country)];
+  const resolved = resolveCountryNoFallback(country);
+  if (resolved.status === 'resolved' && resolved.code in CATALOGS) {
+    return CATALOGS[resolved.code as TaxCountryCode];
+  }
+  // CH/ES keep their own stub catalogs via REGISTRY; unknown → empty, never DE
+  return {
+    ...UNSUPPORTED_CATALOG,
+    country: 'UNSUPPORTED',
+    incompleteNoticeDe:
+      resolved.status === 'unresolved'
+        ? 'Steuerland nicht gesetzt — kein DE-Fallback.'
+        : `Kein Abzugskatalog für ${resolved.code} — DE-Regeln werden nicht angewandt.`,
+  };
 }
 
 function blobMatches(entry: DeductibleCatalogEntry, blob: string): boolean {

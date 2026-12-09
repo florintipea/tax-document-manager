@@ -37,12 +37,38 @@ export type OcrPartialState = {
 export function readOcrPartial(extractedData: unknown): OcrPartialState | null {
   if (!extractedData) return null;
   try {
-    const root =
-      typeof extractedData === 'string'
-        ? JSON.parse(extractedData)
-        : extractedData;
-    if (!root || typeof root !== 'object' || Array.isArray(root)) return null;
-    const raw = (root as Record<string, unknown>).ocrPartial;
+    // Prefer decrypting v2 protected store (ocrPartial page text is encrypted)
+    let obj: Record<string, unknown>;
+    try {
+      // Lazy require to avoid circular init issues in tests
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { revealExtractedData } = require('@/lib/documents/extracted-data-store') as {
+        revealExtractedData: (raw: unknown) => Record<string, unknown>;
+      };
+      obj = revealExtractedData(extractedData);
+    } catch {
+      const root =
+        typeof extractedData === 'string'
+          ? JSON.parse(extractedData)
+          : extractedData;
+      if (!root || typeof root !== 'object' || Array.isArray(root)) return null;
+      obj = root as Record<string, unknown>;
+    }
+    const meta =
+      obj.meta && typeof obj.meta === 'object' && !Array.isArray(obj.meta)
+        ? (obj.meta as Record<string, unknown>)
+        : null;
+    const raw = obj.ocrPartial ?? meta?.ocrPartial;
+    // meta may only have { present: true } — real cursor is in protected
+    if (
+      raw &&
+      typeof raw === 'object' &&
+      !Array.isArray(raw) &&
+      (raw as { present?: boolean }).present === true &&
+      !('version' in (raw as object))
+    ) {
+      return null;
+    }
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     const p = raw as Record<string, unknown>;
     if (p.version !== 1) return null;

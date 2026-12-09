@@ -101,6 +101,39 @@ describe('AI extraction Zod schema', () => {
     ).toBe(false);
   });
 
+  it('low ocrQuality / field-type fail → needs_review and not tax-usable', () => {
+    const lowOcr = buildConfidenceFactors({
+      modelConfidence: 0.9,
+      ocrQuality: 0.2,
+      extractionValidation: 'pass',
+      evidenceAvailability: 'full',
+      userConfirmation: false,
+    });
+    expect(
+      deriveFieldReviewStatus({
+        value: 2024,
+        confidence: 0.9,
+        factors: lowOcr,
+        fieldKey: 'year',
+      })
+    ).toBe('needs_review');
+    expect(
+      isUsableForTaxCalc({
+        value: 2024,
+        confidence: 0.9,
+        factors: lowOcr,
+      })
+    ).toBe(false);
+
+    expect(
+      deriveFieldReviewStatus({
+        value: -5,
+        confidence: 0.95,
+        fieldKey: 'taxAmount',
+      })
+    ).toBe('needs_review');
+  });
+
   it('marks low confidence as needs_review / unknown', () => {
     expect(
       deriveFieldReviewStatus({ value: null, confidence: 0.9 })

@@ -236,3 +236,77 @@ export function requireExplicitCountry(
   if (!normalized) return { ok: false, code: null };
   return { ok: true, code: normalized, entry: getCountryRuleEntry(normalized) };
 }
+
+/**
+ * RUN 2.1 — Resolve country for catalogs/resolvers without DE fallback.
+ * Unknown / missing → unsupported (never silently DE).
+ * CH/ES keep their own registry entries / stub catalogs.
+ */
+export type CountryResolveResult =
+  | {
+      status: 'resolved';
+      code: string;
+      entry: CountryRuleEntry | null;
+      unsupported: false;
+      unresolved: false;
+    }
+  | {
+      status: 'unsupported';
+      code: string;
+      entry: null;
+      unsupported: true;
+      unresolved: false;
+    }
+  | {
+      status: 'unresolved';
+      code: null;
+      entry: null;
+      unsupported: false;
+      unresolved: true;
+    };
+
+export function resolveCountryNoFallback(
+  code: string | null | undefined
+): CountryResolveResult {
+  const normalized = normalizeCountryCode(code);
+  if (!normalized) {
+    return {
+      status: 'unresolved',
+      code: null,
+      entry: null,
+      unsupported: false,
+      unresolved: true,
+    };
+  }
+  const entry = getCountryRuleEntry(normalized);
+  if (!entry) {
+    return {
+      status: 'unsupported',
+      code: normalized,
+      entry: null,
+      unsupported: true,
+      unresolved: false,
+    };
+  }
+  return {
+    status: 'resolved',
+    code: normalized,
+    entry,
+    unsupported: false,
+    unresolved: false,
+  };
+}
+
+/**
+ * Intentional DE defaults that remain outside CountryRuleRegistry
+ * (legacy UX / product primary market — NOT silent tax-rule fallback):
+ * - Settings form empty country → DE (UI default for DE-first product)
+ * - OCR language hint when no language/country → deu (UI/OCR, not tax rules)
+ * - Legacy calculator paths that already require an explicit DE profile
+ * Document these; do not add new silent DE catalog/rule fallbacks.
+ */
+export const INTENTIONAL_DE_DEFAULTS_DOC = [
+  'settings.country empty → DE (UI primary market)',
+  'OCR lang prep without hints → deu (language ≠ tax jurisdiction)',
+  'Legacy DE calculator when user.country is explicitly DE',
+] as const;
