@@ -12,14 +12,18 @@ describe('ocr-partial', () => {
         version: 1,
         stage: 'raster',
         pageCount: 9,
+        ocrPageLimit: 9,
         nextPage: 4,
         pages: [{ page: 1, text: 'Festsetzung' }],
         foundAmounts: true,
+        mode: 'full_document_intelligence',
       },
     });
     const p = readOcrPartial(raw);
     expect(p?.nextPage).toBe(4);
     expect(p?.pageCount).toBe(9);
+    expect(p?.ocrPageLimit).toBe(9);
+    expect(p?.mode).toBe('full_document_intelligence');
     expect(p?.pages).toHaveLength(1);
     expect(ocrPartialMessageDe(p!)).toMatch(/Seite 4 von 9/);
   });

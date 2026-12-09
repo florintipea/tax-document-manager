@@ -320,6 +320,9 @@ export async function processUploadedDocument(
       const extracted = await extractDocumentText(buffer, doc.mimeType, {
         resume: resumePartial,
         pagesPerChunk: OCR_PAGES_PER_CHUNK,
+        mode: 'full_document_intelligence',
+        language,
+        country,
         onProgress: async (p) => {
           await patchProcessing(doc.id, doc.extractedData, {
             phase: 'ocr',

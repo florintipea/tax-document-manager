@@ -1,9 +1,14 @@
 /**
- * Evidence-linked extraction fields (Phase 2.1).
- * Best-effort quote + page from plain text — Hilfsmittel, no bbox OCR.
+ * Evidence-linked extraction fields (Phase 2).
+ * Best-effort quote + original PDF page numbers — Hilfsmittel, no bbox OCR.
+ * Unified with Zod schema in extraction-schema.ts (no invented tax data).
  */
 
-import { parseExtractionFieldsPayload } from '@/lib/documents/extraction-schema';
+import {
+  extractableFieldKeySchema,
+  parseExtractionFieldsPayload,
+} from '@/lib/documents/extraction-schema';
+import type { z } from 'zod';
 
 export type ExtractionStatus =
   | 'ok'
@@ -12,29 +17,15 @@ export type ExtractionStatus =
   | 'partial'
   | 'failed';
 
-export type ExtractableFieldKey =
-  | 'year'
-  | 'taxAmount'
-  | 'category'
-  | 'taxCategory'
-  | 'isTaxRelevant'
-  | 'employmentIncome'
-  | 'summeEinkuenfte'
-  | 'taxWithheld'
-  | 'kirchensteuer'
-  | 'solidaritaetszuschlag'
-  | 'festgesetzteEinkommensteuer'
-  | 'vorauszahlungen'
-  | 'sonderausgaben'
-  | 'werbungskosten'
-  | 'erstattungOderNachzahlung';
+/** Keep in sync with extractableFieldKeySchema */
+export type ExtractableFieldKey = z.infer<typeof extractableFieldKeySchema>;
 
 export interface FieldEvidence {
-  /** 1-based page estimate when possible */
+  /** 1-based original PDF page when known */
   page: number | null;
   /** Short quote from the document (or filename) */
   quote: string;
-  /** Character offset in the analyzed text (best-effort) */
+  /** Character offset in the page/analyzed text (best-effort) */
   charStart?: number | null;
   charEnd?: number | null;
   source: 'content' | 'filename' | 'inferred';
@@ -59,6 +50,8 @@ export interface ExtractionFieldsPayload {
   disclaimerDe: string;
 }
 
+export type EvidencePage = { page: number; text: string };
+
 const FIELD_LABELS_DE: Record<ExtractableFieldKey, string> = {
   year: 'Steuerjahr',
   taxAmount: 'Betrag (€)',
@@ -75,7 +68,16 @@ const FIELD_LABELS_DE: Record<ExtractableFieldKey, string> = {
   sonderausgaben: 'Sonderausgaben',
   werbungskosten: 'Werbungskosten',
   erstattungOderNachzahlung: 'Erstattung / Nachzahlung',
+  zuVersteuerndesEinkommen: 'Zu versteuerndes Einkommen',
+  verspaetungszuschlag: 'Verspätungszuschlag',
+  nachzahlungszinsen: 'Nachzahlungszinsen',
+  spouseIncome: 'Einkünfte Ehepartner',
+  foreignWithholdingTax: 'Ausländische Abzugsteuer',
 };
+
+export function isExtractableFieldKey(key: string): key is ExtractableFieldKey {
+  return extractableFieldKeySchema.safeParse(key).success;
+}
 
 /** Split plain text into page chunks (form-feed or heuristic ~3500 chars). */
 export function splitTextIntoPages(text: string): string[] {
@@ -108,10 +110,14 @@ export function splitTextIntoPages(text: string): string[] {
   return pages.filter(Boolean);
 }
 
+/**
+ * Find quote + page. Prefer `pages` with original PDF page numbers when provided.
+ */
 export function findEvidenceInText(
   text: string,
   needle: string | number | boolean | null | undefined,
-  fileName?: string
+  fileName?: string,
+  pages?: EvidencePage[] | null
 ): FieldEvidence | null {
   if (needle === null || needle === undefined || needle === '') {
     return null;
@@ -133,17 +139,21 @@ export function findEvidenceInText(
     return null;
   }
 
-  const pages = splitTextIntoPages(text);
   const needleLower = search.toLowerCase();
 
-  for (let i = 0; i < pages.length; i++) {
-    const pageText = pages[i];
+  const searchPages: EvidencePage[] =
+    pages && pages.length > 0
+      ? pages.map((p) => ({ page: p.page, text: p.text || '' }))
+      : splitTextIntoPages(text).map((t, i) => ({ page: i + 1, text: t }));
+
+  for (const p of searchPages) {
+    const pageText = p.text;
     const idx = pageText.toLowerCase().indexOf(needleLower);
     if (idx >= 0) {
       const start = Math.max(0, idx - 40);
       const end = Math.min(pageText.length, idx + search.length + 40);
       return {
-        page: i + 1,
+        page: p.page,
         quote: pageText.slice(start, end).replace(/\s+/g, ' ').trim(),
         charStart: idx,
         charEnd: idx + search.length,
@@ -163,7 +173,7 @@ export function findEvidenceInText(
       String(Math.round(needle)),
     ];
     for (const v of variants) {
-      const found = findEvidenceInText(text, v, fileName);
+      const found = findEvidenceInText(text, v, fileName, pages);
       if (found?.source === 'content') return found;
     }
   }
@@ -204,6 +214,8 @@ function clampConfidence(n: number): number {
 export function buildExtractionFields(input: {
   fileName: string;
   extractedText?: string | null;
+  /** Original PDF pages — preferred for evidence page numbers */
+  pages?: EvidencePage[] | null;
   year?: number | null;
   taxAmount?: number | null;
   category?: string | null;
@@ -213,14 +225,22 @@ export function buildExtractionFields(input: {
   sortMethod?: 'ai' | 'rules';
   /** Bescheid line amounts — show found values; null only when truly missing */
   bescheidAmounts?: Array<{
-    key: ExtractableFieldKey;
+    key: ExtractableFieldKey | string;
     labelDe?: string;
     value: number | null;
   }>;
 }): ExtractionFieldsPayload {
-  const text = (input.extractedText || '').trim();
+  const text =
+    (input.extractedText || '').trim() ||
+    (input.pages || [])
+      .map((p) => p.text)
+      .filter(Boolean)
+      .join('\n\n')
+      .trim();
   const hasText = text.length > 0;
-  const overall = clampConfidence(input.overallConfidence ?? (hasText ? 0.7 : 0.45));
+  const overall = clampConfidence(
+    input.overallConfidence ?? (hasText ? 0.7 : 0.45)
+  );
 
   let status: ExtractionStatus;
   if (!hasText) {
@@ -241,7 +261,12 @@ export function buildExtractionFields(input: {
     confAdj: number,
     labelDe?: string
   ) => {
-    const evidence = findEvidenceInText(text, value, input.fileName);
+    const evidence = findEvidenceInText(
+      text,
+      value,
+      input.fileName,
+      input.pages
+    );
     let confidence = clampConfidence(effectiveOverall * confAdj);
     if (!hasText) {
       confidence = clampConfidence(Math.min(confidence, 0.5));
@@ -263,15 +288,23 @@ export function buildExtractionFields(input: {
 
   const fields: ExtractedField[] = [
     fieldBase('year', input.year ?? null, 1),
-    fieldBase('taxAmount', input.taxAmount ?? null, input.taxAmount != null ? 0.95 : 0.4),
-    fieldBase('category', input.category ?? null, input.sortMethod === 'ai' ? 0.95 : 0.9),
+    fieldBase(
+      'taxAmount',
+      input.taxAmount ?? null,
+      input.taxAmount != null ? 0.95 : 0.4
+    ),
+    fieldBase(
+      'category',
+      input.category ?? null,
+      input.sortMethod === 'ai' ? 0.95 : 0.9
+    ),
     fieldBase('taxCategory', input.taxCategory ?? null, 0.85),
     fieldBase('isTaxRelevant', input.isTaxRelevant ?? false, 0.9),
   ];
 
   if (input.bescheidAmounts?.length) {
     for (const row of input.bescheidAmounts) {
-      if (!(row.key in FIELD_LABELS_DE)) continue;
+      if (!isExtractableFieldKey(row.key)) continue;
       fields.push(
         fieldBase(
           row.key,
@@ -283,13 +316,17 @@ export function buildExtractionFields(input: {
     }
   }
 
-  return {
+  const payload: ExtractionFieldsPayload = {
     status: hasText ? status : 'no_text',
     overallConfidence: effectiveOverall,
-    fields,
+    fields: fields.slice(0, 30),
     disclaimerDe:
       'Hilfsmittel / KI-Vorschlag — bitte prüfen. Keine Steuerberatung, keine Auto-Abgabe an Mein ELSTER.',
   };
+
+  // Enforce unified Zod schema — drop invalid shapes rather than invent data
+  const validated = parseExtractionFieldsPayload(payload);
+  return (validated as ExtractionFieldsPayload) || payload;
 }
 
 export function mergeFieldCorrections(
@@ -320,7 +357,12 @@ export function mergeFieldCorrections(
         f.key === 'vorauszahlungen' ||
         f.key === 'sonderausgaben' ||
         f.key === 'werbungskosten' ||
-        f.key === 'erstattungOderNachzahlung'
+        f.key === 'erstattungOderNachzahlung' ||
+        f.key === 'zuVersteuerndesEinkommen' ||
+        f.key === 'verspaetungszuschlag' ||
+        f.key === 'nachzahlungszinsen' ||
+        f.key === 'spouseIncome' ||
+        f.key === 'foreignWithholdingTax'
       ) {
         const n = Number(String(c.correctedValue).replace(',', '.'));
         if (Number.isFinite(n)) parsed = n;

@@ -79,19 +79,26 @@ function eligibilityFromTip(tip: CockpitPotentialTip): string {
   return `Wenn Thema „${tip.theme}“ laut Profil/Belegen relevant erscheint (regelbasiert)`;
 }
 
-const DE_CATALOG = getDeductibleCatalog('DE');
-
-function catalogForBucket(bucket: DeductibleBucketId | null) {
+function catalogForBucket(
+  country: string,
+  bucket: DeductibleBucketId | null
+) {
   if (!bucket) return null;
-  return DE_CATALOG.entries.find((e) => e.bucket === bucket) ?? null;
+  const catalog = getDeductibleCatalog(country);
+  return catalog.entries.find((e) => e.bucket === bucket) ?? null;
 }
 
-function caveatForTip(tip: CockpitPotentialTip): string {
+function caveatForTip(tip: CockpitPotentialTip, country: string): string {
   const bucket = tipThemeToBucket(tip.theme);
-  if (bucket && DE_BUCKET_LIMIT_RULES[bucket]?.ruleNoteDe) {
+  // DE limit notes only for DE — never apply DE rules to other countries
+  if (
+    country === 'DE' &&
+    bucket &&
+    DE_BUCKET_LIMIT_RULES[bucket]?.ruleNoteDe
+  ) {
     return DE_BUCKET_LIMIT_RULES[bucket]!.ruleNoteDe;
   }
-  const entry = catalogForBucket(bucket);
+  const entry = catalogForBucket(country, bucket);
   if (entry?.caveatDe) return entry.caveatDe;
   return 'Unverbindlich / bitte Voraussetzungen prüfen. Keine Garantie auf Abzug oder Ersparnis.';
 }
@@ -105,7 +112,7 @@ function evidenceForTip(tip: CockpitPotentialTip): string {
 
 /**
  * Run the deterministic optimization engine.
- * Wraps cockpit potential tips + DE catalog metadata into structured rule hits.
+ * Country-aware: DE catalog/limits only for DE — never apply DE rules elsewhere.
  */
 export function runOptimizationEngine(input: {
   profile: CockpitTipsProfile;
@@ -117,6 +124,9 @@ export function runOptimizationEngine(input: {
   /** Optional: only include themes matching these buckets */
   focusBuckets?: DeductibleBucketId[];
 }): OptimizationEngineResult {
+  const country = (input.profile.country || 'DE').toUpperCase();
+  const catalog = getDeductibleCatalog(country);
+
   const tips = buildCockpitPotentialTips({
     profile: input.profile,
     buckets: input.buckets,
@@ -132,14 +142,14 @@ export function runOptimizationEngine(input: {
   const hits: OptimizationRuleHit[] = tips
     .map((tip): OptimizationRuleHit => {
       const bucket = tipThemeToBucket(tip.theme);
-      const entry = catalogForBucket(bucket);
+      const entry = catalogForBucket(country, bucket);
       return {
         id: `rule-${tip.id}`,
         titleDe: tip.titleDe,
         bodyDe: tip.bodyDe,
         eligibilityDe: eligibilityFromTip(tip),
         evidenceNeededDe: evidenceForTip(tip),
-        caveatDe: caveatForTip(tip),
+        caveatDe: caveatForTip(tip, country),
         priority: tip.priority,
         theme: tip.theme,
         href: tip.href.startsWith('/')
@@ -157,10 +167,11 @@ export function runOptimizationEngine(input: {
     })
     .filter((h) => (focus && h.bucket ? focus.has(h.bucket) : true));
 
-  // Catalog coverage rules: surface a few unused expense buckets with clear caveats
-  if (!focus) {
+  // Catalog coverage: DE full catalog only. Other countries use stub catalog
+  // entries without inventing DE eligibility.
+  if (!focus && country === 'DE') {
     const coveredThemes = new Set(hits.map((h) => h.theme));
-    for (const entry of DE_CATALOG.entries) {
+    for (const entry of catalog.entries) {
       if (entry.kind !== 'expense' || !entry.suggestTaxRelevant) continue;
       if (entry.bucket === 'other_deductible' || entry.bucket === 'unclear') {
         continue;
@@ -177,7 +188,7 @@ export function runOptimizationEngine(input: {
         evidenceNeededDe:
           EVIDENCE_BY_THEME[entry.bucket] ??
           'Rechnung / Nachweis hochladen und Relevanz bestätigen',
-        caveatDe: entry.caveatDe ?? DE_CATALOG.disclaimerDe,
+        caveatDe: entry.caveatDe ?? catalog.disclaimerDe,
         priority: 'low',
         theme: entry.bucket,
         href: '/documents',
@@ -199,11 +210,22 @@ export function runOptimizationEngine(input: {
 
   hits.sort((a, b) => priorityRank[a.priority] - priorityRank[b.priority]);
 
+  const disclaimerDe =
+    country === 'DE'
+      ? OPTIMIZATION_ENGINE_DISCLAIMER_DE
+      : [
+          OPTIMIZATION_ENGINE_DISCLAIMER_DE,
+          catalog.incompleteNoticeDe ||
+            `Kein vollständiger Abzugskatalog für ${country} — DE-Regeln werden nicht angewandt.`,
+        ]
+          .filter(Boolean)
+          .join(' ');
+
   return {
-    disclaimerDe: OPTIMIZATION_ENGINE_DISCLAIMER_DE,
+    disclaimerDe,
     year: input.year ?? null,
     hits: hits.slice(0, 12),
-    catalogEntryCount: DE_CATALOG.entries.length,
+    catalogEntryCount: catalog.entries.length,
     tipCount: tips.length,
   };
 }

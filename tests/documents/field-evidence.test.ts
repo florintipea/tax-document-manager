@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   buildExtractionFields,
   findEvidenceInText,
+  isExtractableFieldKey,
   mergeFieldCorrections,
   splitTextIntoPages,
 } from '@/lib/documents/field-evidence';
+import { parseExtractionFieldsPayload } from '@/lib/documents/extraction-schema';
 
 describe('field-evidence', () => {
   it('splits form-feed pages', () => {
@@ -18,6 +20,25 @@ describe('field-evidence', () => {
     expect(ev?.source).toBe('content');
     expect(ev?.page).toBe(1);
     expect(ev?.quote).toMatch(/1\.234,56/);
+  });
+
+  it('uses original PDF page numbers when pages[] provided', () => {
+    const pages = [
+      { page: 1, text: 'Anschreiben synthetic' },
+      {
+        page: 2,
+        text: 'Festsetzung Bruttoarbeitslohn 48.000,00 EUR Werbungskosten',
+      },
+      { page: 3, text: 'Rechtsbehelfsbelehrung Datenschutzhinweis' },
+    ];
+    const ev = findEvidenceInText(
+      pages.map((p) => p.text).join('\n\n'),
+      48000,
+      'bescheid.pdf',
+      pages
+    );
+    expect(ev?.source).toBe('content');
+    expect(ev?.page).toBe(2);
   });
 
   it('falls back to filename when no text', () => {
@@ -58,6 +79,37 @@ describe('field-evidence', () => {
     const yearField = payload.fields.find((f) => f.key === 'year');
     expect(yearField?.evidence?.source).toBe('content');
     expect(yearField?.confidence).toBeGreaterThan(0.5);
+    expect(parseExtractionFieldsPayload(payload)).not.toBeNull();
+  });
+
+  it('links Bescheid amounts with Zod-valid keys and per-field confidence', () => {
+    expect(isExtractableFieldKey('zuVersteuerndesEinkommen')).toBe(true);
+    const payload = buildExtractionFields({
+      fileName: 'bescheid.pdf',
+      pages: [
+        { page: 1, text: 'Festsetzung zu versteuerndes Einkommen 30.000,00' },
+        { page: 2, text: 'Vorauszahlungen 1.200,00 bereits getilgt' },
+      ],
+      year: 2024,
+      isTaxRelevant: true,
+      overallConfidence: 0.85,
+      bescheidAmounts: [
+        { key: 'vorauszahlungen', value: 1200 },
+        { key: 'zuVersteuerndesEinkommen', value: 30000 },
+        { key: 'notARealKey', value: 1 },
+      ],
+    });
+    expect(payload.fields.some((f) => f.key === 'vorauszahlungen')).toBe(true);
+    expect(
+      payload.fields.some((f) => f.key === 'zuVersteuerndesEinkommen')
+    ).toBe(true);
+    expect(payload.fields.some((f) => f.key === ('notARealKey' as never))).toBe(
+      false
+    );
+    const vz = payload.fields.find((f) => f.key === 'vorauszahlungen');
+    expect(vz?.evidence?.page).toBe(2);
+    expect(vz?.confidence).toBeGreaterThan(0.5);
+    expect(parseExtractionFieldsPayload(payload)).not.toBeNull();
   });
 
   it('merges corrections without claiming ground truth', () => {

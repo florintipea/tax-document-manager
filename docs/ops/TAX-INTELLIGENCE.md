@@ -49,6 +49,12 @@ Widerruf: UI „Alle widerrufen“ oder `PATCH /api/user/settings` mit `{ "withd
 | `lib/tax/scenario-simulator.ts` | Calculator what-if |
 | `lib/tax/legal-disclaimers.ts` | StBerG/DSGVO Copy |
 
+## International (Phase 3)
+
+- Optimization Engine nutzt `profile.country`.
+- **DE-Katalog / DE-Limits nur bei `country === 'DE'`** — keine DE-Regeln für US/RO/…
+- Andere Länder: Stub-Katalog + Hinweis `incompleteNoticeDe`; Cockpit-Tips früh return ohne DE-WK/§35a.
+
 ## Feinschliff (nicht v1-Blocker)
 
 - Per-year fact store außerhalb von `profileFieldMeta`

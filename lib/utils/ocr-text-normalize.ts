@@ -133,21 +133,38 @@ export function normalizeOcrBescheidText(text: string): string {
   return t;
 }
 
-/** True when PDF text layer looks like garbage / sparse scan remnant → prefer OCR. */
-export function isWeakPdfTextLayer(text: string | null | undefined): boolean {
+/**
+ * Per-page encoding / sparsity check (no tax-vocabulary gate).
+ * Readable non-tax pages must NOT be forced into OCR.
+ */
+export function isWeakPdfPageText(text: string | null | undefined): boolean {
   const raw = text || '';
   const compact = raw.replace(/\s+/g, '');
   if (compact.length < 40) return true;
 
   const letters = (compact.match(/\p{L}/gu) || []).length;
   const letterRatio = letters / Math.max(1, compact.length);
+  // Bad encoding / symbol soup
   if (letterRatio < 0.4 && compact.length < 800) return true;
+  // Replacement chars / mojibake heavy
+  const bad = (compact.match(/�|\uFFFD/g) || []).length;
+  if (bad > 0 && bad / Math.max(1, compact.length) > 0.05) return true;
 
-  // Long-ish extract but no DE tax vocabulary → likely junk text layer
+  return false;
+}
+
+/** True when whole-document PDF text layer looks like garbage / sparse scan remnant. */
+export function isWeakPdfTextLayer(text: string | null | undefined): boolean {
+  if (isWeakPdfPageText(text)) return true;
+
+  const raw = text || '';
+  const compact = raw.replace(/\s+/g, '');
+
+  // Document-level: long-ish extract but no DE tax vocabulary → likely junk layer
   if (
     compact.length >= 40 &&
     compact.length < 2500 &&
-    !/(steuer|bescheid|finanz|einkommen|veranlag|elster|lohn|festsetz|identifik)/i.test(
+    !/(steuer|bescheid|finanz|einkommen|veranlag|elster|lohn|festsetz|identifik|vorauszahl|zahlung|rechtsbehelf)/i.test(
       raw
     )
   ) {

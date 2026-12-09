@@ -10,18 +10,28 @@ export type OcrPartialStage = 'jpeg' | 'raster' | 'done';
 export type OcrPartialState = {
   version: 1;
   stage: OcrPartialStage;
-  /** Total pages known in the PDF / JPEG set */
+  /**
+   * True total pages in the PDF (never the OCR max env).
+   * Progress UI: "Seite X von pageCount".
+   */
   pageCount: number;
+  /**
+   * Max pages we will OCR this document (min(pageCount, PDF_SCAN_OCR_MAX_PAGES)).
+   * Limit ≠ length — a 30-page PDF keeps pageCount=30 with ocrPageLimit=12.
+   */
+  ocrPageLimit?: number;
   /** Next 1-based page index to process in the current stage */
   nextPage: number;
   pages: PdfPageText[];
   foundAmounts: boolean;
-  /** Embedded JPEG count when stage started as jpeg */
+  /** Embedded JPEG count when used as optimization (must not inflate pageCount) */
   jpegCount?: number;
   /** JPEG pass finished but was weak → raster from page 1 */
   jpegFallback?: boolean;
   /** Kept when switching jpeg → raster so we can restore if raster is worse */
   jpegPagesBackup?: PdfPageText[];
+  /** Processing mode persisted across chunks */
+  mode?: 'quick_preview' | 'full_document_intelligence';
 };
 
 export function readOcrPartial(extractedData: unknown): OcrPartialState | null {
@@ -63,13 +73,19 @@ export function readOcrPartial(extractedData: unknown): OcrPartialState | null {
           })
           .filter((x): x is PdfPageText => Boolean(x))
       : undefined;
+    const pageCount =
+      typeof p.pageCount === 'number' && p.pageCount > 0
+        ? Math.floor(p.pageCount)
+        : Math.max(pages.length, 1);
+    const ocrPageLimit =
+      typeof p.ocrPageLimit === 'number' && p.ocrPageLimit > 0
+        ? Math.floor(p.ocrPageLimit)
+        : undefined;
     return {
       version: 1,
       stage: p.stage,
-      pageCount:
-        typeof p.pageCount === 'number' && p.pageCount > 0
-          ? Math.floor(p.pageCount)
-          : Math.max(pages.length, 1),
+      pageCount,
+      ocrPageLimit,
       nextPage:
         typeof p.nextPage === 'number' && p.nextPage >= 1
           ? Math.floor(p.nextPage)
@@ -79,6 +95,10 @@ export function readOcrPartial(extractedData: unknown): OcrPartialState | null {
       jpegCount: typeof p.jpegCount === 'number' ? p.jpegCount : undefined,
       jpegFallback: p.jpegFallback === true,
       jpegPagesBackup: jpegBackup,
+      mode:
+        p.mode === 'quick_preview' || p.mode === 'full_document_intelligence'
+          ? p.mode
+          : undefined,
     };
   } catch {
     return null;
@@ -86,9 +106,18 @@ export function readOcrPartial(extractedData: unknown): OcrPartialState | null {
 }
 
 export function ocrPartialMessageDe(partial: OcrPartialState): string {
-  const done = Math.max(0, Math.min(partial.nextPage - 1, partial.pageCount));
+  const limit = Math.max(
+    1,
+    partial.ocrPageLimit && partial.ocrPageLimit > 0
+      ? partial.ocrPageLimit
+      : partial.pageCount
+  );
+  const done = Math.max(0, Math.min(partial.nextPage - 1, limit));
   const total = Math.max(partial.pageCount, 1);
   if (partial.stage === 'done') {
+    if (total > limit) {
+      return `OCR fertig: ${limit} von ${total} Seite(n) (Sicherheitslimit)`;
+    }
     return `OCR fertig: ${total} Seite(n)`;
   }
   return `OCR: Seite ${Math.min(done + 1, total)} von ${total}…`;

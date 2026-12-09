@@ -21,15 +21,18 @@ describe('AI extraction Zod schema', () => {
     expect(parsed?.category).toBe('Lohnabrechnung');
   });
 
-  it('rejects unknown keys (strict)', () => {
+  it('strips unknown keys then accepts strict shape', () => {
+    const parsed = parseAiExtractionJson({
+      isTaxRelevant: true,
+      category: 'Rechnung',
+      confidence: 0.5,
+      evilExtra: true,
+    });
+    expect(parsed).not.toBeNull();
+    expect(parsed?.category).toBe('Rechnung');
     expect(
-      parseAiExtractionJson({
-        isTaxRelevant: true,
-        category: 'Rechnung',
-        confidence: 0.5,
-        evilExtra: true,
-      })
-    ).toBeNull();
+      parsed && Object.prototype.hasOwnProperty.call(parsed, 'evilExtra')
+    ).toBe(false);
   });
 
   it('clamps confidence into 0–1 instead of rejecting', () => {

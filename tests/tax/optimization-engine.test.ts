@@ -41,4 +41,30 @@ describe('optimization engine', () => {
     expect(result.disclaimerDe).not.toMatch(/garantiert.*ersparnis|garantierte steuer/i);
     expect(result.disclaimerDe).toMatch(/keine llm|regel/i);
   });
+
+  it('does not apply DE catalog rules for other countries', () => {
+    const us = runOptimizationEngine({
+      profile: { country: 'US', hasEmploymentIncome: true },
+      buckets: emptyBucketTotals(),
+      totalIncome: 50000,
+      confirmedDocCount: 1,
+      unclearDocCount: 0,
+      year: 2025,
+    });
+    expect(us.hits.every((h) => h.source !== 'catalog_rule')).toBe(true);
+    expect(us.disclaimerDe).toMatch(/Stub|unvollständig|teilweise|DE-Regeln/i);
+    // No DE-only WK/§35a catalog spam
+    expect(us.hits.some((h) => /§35a|Arbeitnehmer-Pauschbetrag/i.test(h.bodyDe))).toBe(
+      false
+    );
+
+    const ro = runOptimizationEngine({
+      profile: { country: 'RO', hasEmploymentIncome: true },
+      buckets: emptyBucketTotals(),
+      totalIncome: 20000,
+      confirmedDocCount: 0,
+      unclearDocCount: 0,
+    });
+    expect(ro.hits.some((h) => h.source === 'catalog_rule')).toBe(false);
+  });
 });

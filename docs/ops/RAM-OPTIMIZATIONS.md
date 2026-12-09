@@ -28,7 +28,8 @@ Do **not** raise this without upgrading the instance type.
 | Batch autofill | Metadata-only candidate query; **fetch text per doc**; **concurrency 1**; clear text after each file |
 | Reanalyze | Load IDs first, then one document at a time (no bulk `extractedText`) |
 | Duplicate detection | Exact `fileHash` / `contentHash` queries first; text similarity capped (200); legacy disk hash streamed (≤40) |
-| PDF extract | Page-limited (`first: 40`, env `PDF_EXTRACT_MAX_PAGES`) + char cap; parser `destroy()` |
+| PDF extract | True `pageCount` via `getInfo`; OCR process limit separate (`PDF_SCAN_OCR_MAX_PAGES`); chunked resume; parser `destroy()` |
+| PDF-scan OCR | Raster = SoT; JPEG optional; Full mode no early-abort; multilingual langs with deu+eng fallback |
 | Analyze / upload | Skip full PDF re-read when text exists; drop `Buffer` after write/extract |
 | File download | **Stream** from disk (`createReadStream`) instead of `readFile` into heap |
 | Rate-limit memory map | `TtlMap` with max keys + TTL prune (`lib/utils/ttl-map.ts`) |
