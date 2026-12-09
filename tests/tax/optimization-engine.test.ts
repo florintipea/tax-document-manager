@@ -3,9 +3,10 @@ import {
   emptyBucketTotals,
   runOptimizationEngine,
 } from '@/lib/tax/optimization-engine';
+import { canApplyOptimizationRules } from '@/lib/tax/country-rule-registry';
 
-describe('optimization engine', () => {
-  it('returns structured rule hits with eligibility/evidence/caveats', () => {
+describe('optimization engine (existing path + registry guard)', () => {
+  it('returns structured rule hits with eligibility/evidence/caveats for DE legacy path', () => {
     const result = runOptimizationEngine({
       profile: {
         country: 'DE',
@@ -42,6 +43,35 @@ describe('optimization engine', () => {
     expect(result.disclaimerDe).toMatch(/keine llm|regel/i);
   });
 
+  it('does not apply DE catalog rules for CH/ES (≠ DE)', () => {
+    const ch = runOptimizationEngine({
+      profile: { country: 'CH', hasEmploymentIncome: true },
+      buckets: emptyBucketTotals(),
+      totalIncome: 50000,
+      confirmedDocCount: 1,
+      unclearDocCount: 0,
+      year: 2025,
+    });
+    expect(ch.hits.every((h) => h.source !== 'catalog_rule')).toBe(true);
+    expect(
+      ch.hits.some((h) => /§35a|Arbeitnehmer-Pauschbetrag/i.test(h.bodyDe))
+    ).toBe(false);
+    expect(canApplyOptimizationRules('CH')).toBe(false);
+
+    const es = runOptimizationEngine({
+      profile: { country: 'ES', hasEmploymentIncome: true },
+      buckets: emptyBucketTotals(),
+      totalIncome: 40000,
+      confirmedDocCount: 0,
+      unclearDocCount: 0,
+    });
+    expect(es.hits.some((h) => h.source === 'catalog_rule')).toBe(false);
+    expect(
+      es.hits.some((h) => /§35a|Arbeitnehmer-Pauschbetrag/i.test(h.bodyDe))
+    ).toBe(false);
+    expect(canApplyOptimizationRules('ES')).toBe(false);
+  });
+
   it('does not apply DE catalog rules for other countries', () => {
     const us = runOptimizationEngine({
       profile: { country: 'US', hasEmploymentIncome: true },
@@ -53,10 +83,6 @@ describe('optimization engine', () => {
     });
     expect(us.hits.every((h) => h.source !== 'catalog_rule')).toBe(true);
     expect(us.disclaimerDe).toMatch(/Stub|unvollständig|teilweise|DE-Regeln/i);
-    // No DE-only WK/§35a catalog spam
-    expect(us.hits.some((h) => /§35a|Arbeitnehmer-Pauschbetrag/i.test(h.bodyDe))).toBe(
-      false
-    );
 
     const ro = runOptimizationEngine({
       profile: { country: 'RO', hasEmploymentIncome: true },

@@ -68,13 +68,16 @@ const updateSchema = z.object({
       productImprovement: z.boolean().optional(),
       purposes: z
         .object({
-          tax_intelligence: z.boolean().optional(),
-          personalized_hints: z.boolean().optional(),
-          optimizer: z.boolean().optional(),
+          personal_tax_profile: z.boolean().optional(),
+          tax_optimization: z.boolean().optional(),
           learning_center: z.boolean().optional(),
           scenario_simulator: z.boolean().optional(),
           product_improvement: z.boolean().optional(),
           profiling: z.boolean().optional(),
+          // Legacy aliases accepted but mapped server-side; do not unlock extras
+          tax_intelligence: z.boolean().optional(),
+          personalized_hints: z.boolean().optional(),
+          optimizer: z.boolean().optional(),
         })
         .optional(),
     })

@@ -140,9 +140,10 @@ export async function GET(request: NextRequest) {
           learning: false,
           simulator: false,
           personalizedHints: false,
+          personalTaxProfile: false,
         },
         messageDe:
-          'Tax Intelligence ist optional. Bitte Einwilligung erteilen — Document Intelligence bleibt ohne Einwilligung nutzbar.',
+          'Personal Tax Intelligence ist optional. Bitte Einwilligung erteilen — Document Intelligence (Upload/OCR) bleibt ohne Einwilligung nutzbar.',
       });
     }
 
@@ -203,9 +204,10 @@ export async function GET(request: NextRequest) {
       spenden: cockpit.deductionTotals.spenden,
     };
 
-    const canOptimizer = hasPurposeConsent(consent, 'optimizer');
+    const canOptimizer = hasPurposeConsent(consent, 'tax_optimization');
     const canLearn = hasPurposeConsent(consent, 'learning_center');
     const canSim = hasPurposeConsent(consent, 'scenario_simulator');
+    const canProfile = hasPurposeConsent(consent, 'personal_tax_profile');
 
     const optimization = canOptimizer
       ? runOptimizationEngine({
@@ -254,7 +256,8 @@ export async function GET(request: NextRequest) {
         optimizer: canOptimizer,
         learning: canLearn,
         simulator: canSim,
-        personalizedHints: hasPurposeConsent(consent, 'personalized_hints'),
+        personalizedHints: canProfile,
+        personalTaxProfile: canProfile,
       },
       profileSummary: {
         name: [user.vorname, user.nachname].filter(Boolean).join(' ') || null,

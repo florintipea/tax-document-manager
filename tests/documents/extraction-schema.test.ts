@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildConfidenceFactors,
   clampConfidence,
+  deriveFieldReviewStatus,
+  isUsableForTaxCalc,
   parseAiExtractionJson,
   parseExtractionFieldsPayload,
   sanitizeUntrustedDocumentText,
@@ -57,7 +60,7 @@ describe('AI extraction Zod schema', () => {
     expect(wrapped).toContain('Lohn 2024');
   });
 
-  it('validates extraction fields payload', () => {
+  it('validates extraction fields payload with reviewStatus', () => {
     const payload = parseExtractionFieldsPayload({
       status: 'ok',
       overallConfidence: 0.7,
@@ -68,6 +71,7 @@ describe('AI extraction Zod schema', () => {
           labelDe: 'Steuerjahr',
           value: 2024,
           confidence: 0.8,
+          reviewStatus: 'ok',
           evidence: {
             page: 1,
             quote: '2024',
@@ -77,5 +81,61 @@ describe('AI extraction Zod schema', () => {
       ],
     });
     expect(payload?.fields[0].key).toBe('year');
+    expect(payload?.fields[0].reviewStatus).toBe('ok');
+  });
+
+  it('does not trust modelConfidence alone for tax calc', () => {
+    const factors = buildConfidenceFactors({
+      modelConfidence: 0.99,
+      ocrQuality: 0.2,
+      extractionValidation: 'pass',
+      evidenceAvailability: 'none',
+      userConfirmation: false,
+    });
+    expect(
+      isUsableForTaxCalc({
+        value: 50000,
+        confidence: 0.99,
+        factors,
+      })
+    ).toBe(false);
+  });
+
+  it('marks low confidence as needs_review / unknown', () => {
+    expect(
+      deriveFieldReviewStatus({ value: null, confidence: 0.9 })
+    ).toBe('unknown');
+    expect(
+      deriveFieldReviewStatus({ value: 2024, confidence: 0.3 })
+    ).toBe('needs_review');
+    expect(
+      deriveFieldReviewStatus({
+        value: 2024,
+        confidence: 0.9,
+        userConfirmed: true,
+      })
+    ).toBe('confirmed');
+  });
+
+  it('supports customerGroupHints extension architecture', () => {
+    const payload = parseExtractionFieldsPayload({
+      status: 'ok',
+      overallConfidence: 0.7,
+      disclaimerDe: 'Hilfsmittel',
+      customerGroupHints: ['grenzgaenger_lohnausweis_quellensteuer', 'immobilien'],
+      extensions: { reserved: true },
+      fields: [
+        {
+          key: 'year',
+          labelDe: 'Steuerjahr',
+          value: 2024,
+          confidence: 0.8,
+          reviewStatus: 'ok',
+          evidence: null,
+        },
+      ],
+    });
+    expect(payload?.customerGroupHints).toContain('immobilien');
+    expect(payload?.extensions).toEqual({ reserved: true });
   });
 });

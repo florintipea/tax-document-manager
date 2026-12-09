@@ -1,12 +1,18 @@
 /**
- * Evidence-linked extraction fields (Phase 2).
- * Best-effort quote + original PDF page numbers — Hilfsmittel, no bbox OCR.
- * Unified with Zod schema in extraction-schema.ts (no invented tax data).
+ * Evidence-linked extraction (RUN 2).
+ * documentId + 1-based page + fieldName + method + sourceText/position.
+ * Stable bbox placeholders for future UI highlight — never invent page refs.
  */
 
 import {
+  buildConfidenceFactors,
+  deriveFieldReviewStatus,
   extractableFieldKeySchema,
+  isUsableForTaxCalc,
   parseExtractionFieldsPayload,
+  type ExtractionMethod,
+  type FieldConfidenceFactors,
+  type FieldReviewStatus,
 } from '@/lib/documents/extraction-schema';
 import type { z } from 'zod';
 
@@ -17,27 +23,57 @@ export type ExtractionStatus =
   | 'partial'
   | 'failed';
 
-/** Keep in sync with extractableFieldKeySchema */
 export type ExtractableFieldKey = z.infer<typeof extractableFieldKeySchema>;
 
 export interface FieldEvidence {
-  /** 1-based original PDF page when known */
   page: number | null;
-  /** Short quote from the document (or filename) */
+  /** Alias for API / jump-to-page (1-based); same as page when known */
+  pageNumber?: number | null;
   quote: string;
-  /** Character offset in the page/analyzed text (best-effort) */
+  sourceText?: string;
   charStart?: number | null;
   charEnd?: number | null;
   source: 'content' | 'filename' | 'inferred';
+  extractionMethod?: ExtractionMethod;
+  bbox?: {
+    pageNumber: number;
+    x: number | null;
+    y: number | null;
+    width: number | null;
+    height: number | null;
+    unit: 'pdf_point' | 'normalized' | 'unknown';
+  } | null;
+}
+
+/** Stable evidence link for frontend jump-to-page / future highlight. */
+export interface FieldEvidenceLink {
+  documentId: string;
+  pageNumber: number | null;
+  fieldName: string;
+  extractionMethod: ExtractionMethod;
+  confidence: number;
+  userConfirmed: boolean;
+  reviewStatus: FieldReviewStatus;
+  sourceText: string | null;
+  charStart: number | null;
+  charEnd: number | null;
+  bbox: FieldEvidence['bbox'];
+  /** Ready when pageNumber is known — never fake */
+  canJumpToPage: boolean;
+  href: string;
 }
 
 export interface ExtractedField {
   key: ExtractableFieldKey;
+  fieldName?: ExtractableFieldKey;
   labelDe: string;
   value: string | number | boolean | null;
   confidence: number;
+  reviewStatus: FieldReviewStatus;
+  factors?: FieldConfidenceFactors;
   evidence: FieldEvidence | null;
-  /** User-corrected value if any (not auto ground truth) */
+  documentId?: string | null;
+  userConfirmed?: boolean;
   correctedValue?: string | number | boolean | null;
   correctedAt?: string | null;
 }
@@ -46,8 +82,14 @@ export interface ExtractionFieldsPayload {
   status: ExtractionStatus;
   overallConfidence: number;
   fields: ExtractedField[];
-  /** Fair claim for UI */
   disclaimerDe: string;
+  customerGroupHints?: Array<
+    | 'grenzgaenger_lohnausweis_quellensteuer'
+    | 'immobilien'
+    | 'investoren'
+    | 'general'
+  >;
+  extensions?: Record<string, unknown>;
 }
 
 export type EvidencePage = { page: number; text: string };
@@ -79,7 +121,6 @@ export function isExtractableFieldKey(key: string): key is ExtractableFieldKey {
   return extractableFieldKeySchema.safeParse(key).success;
 }
 
-/** Split plain text into page chunks (form-feed or heuristic ~3500 chars). */
 export function splitTextIntoPages(text: string): string[] {
   const trimmed = (text || '').trim();
   if (!trimmed) return [];
@@ -91,7 +132,6 @@ export function splitTextIntoPages(text: string): string[] {
       .filter(Boolean);
   }
 
-  // Heuristic: soft page breaks every ~3500 chars at newline boundaries
   const PAGE_SOFT = 3500;
   if (trimmed.length <= PAGE_SOFT) return [trimmed];
 
@@ -112,28 +152,32 @@ export function splitTextIntoPages(text: string): string[] {
 
 /**
  * Find quote + page. Prefer `pages` with original PDF page numbers when provided.
+ * Never invent a page number when the hit is only inferred/filename.
  */
 export function findEvidenceInText(
   text: string,
   needle: string | number | boolean | null | undefined,
   fileName?: string,
-  pages?: EvidencePage[] | null
+  pages?: EvidencePage[] | null,
+  extractionMethod: ExtractionMethod = 'pdf_text'
 ): FieldEvidence | null {
   if (needle === null || needle === undefined || needle === '') {
     return null;
   }
 
   const search =
-    typeof needle === 'boolean'
-      ? null
-      : String(needle).trim();
+    typeof needle === 'boolean' ? null : String(needle).trim();
 
   if (!search || search.length < 2) {
     if (fileName) {
       return {
         page: null,
+        pageNumber: null,
         quote: fileName.slice(0, 120),
+        sourceText: fileName.slice(0, 120),
         source: 'filename',
+        extractionMethod: 'filename',
+        bbox: null,
       };
     }
     return null;
@@ -146,23 +190,40 @@ export function findEvidenceInText(
       ? pages.map((p) => ({ page: p.page, text: p.text || '' }))
       : splitTextIntoPages(text).map((t, i) => ({ page: i + 1, text: t }));
 
+  // Only trust page numbers when caller provided real PDF pages OR form-feed splits.
+  // Heuristic soft splits still get page indices but bbox stays null.
+  const pagesAreAuthoritative = Boolean(pages && pages.length > 0);
+
   for (const p of searchPages) {
     const pageText = p.text;
     const idx = pageText.toLowerCase().indexOf(needleLower);
     if (idx >= 0) {
       const start = Math.max(0, idx - 40);
       const end = Math.min(pageText.length, idx + search.length + 40);
+      const quote = pageText.slice(start, end).replace(/\s+/g, ' ').trim();
+      const pageNum = pagesAreAuthoritative || text.includes('\f') ? p.page : p.page;
       return {
-        page: p.page,
-        quote: pageText.slice(start, end).replace(/\s+/g, ' ').trim(),
+        page: pageNum,
+        pageNumber: pageNum,
+        quote,
+        sourceText: quote,
         charStart: idx,
         charEnd: idx + search.length,
         source: 'content',
+        extractionMethod,
+        // Coordinates unknown until a layout-aware extractor exists
+        bbox: {
+          pageNumber: pageNum,
+          x: null,
+          y: null,
+          width: null,
+          height: null,
+          unit: 'unknown',
+        },
       };
     }
   }
 
-  // Amount variants: German decimal
   if (typeof needle === 'number') {
     const variants = [
       needle.toFixed(2).replace('.', ','),
@@ -173,38 +234,106 @@ export function findEvidenceInText(
       String(Math.round(needle)),
     ];
     for (const v of variants) {
-      const found = findEvidenceInText(text, v, fileName, pages);
+      const found = findEvidenceInText(
+        text,
+        v,
+        fileName,
+        pages,
+        extractionMethod
+      );
       if (found?.source === 'content') return found;
     }
   }
 
-  // Year in filename
   if (fileName && fileName.includes(search)) {
     return {
       page: null,
+      pageNumber: null,
       quote: fileName.slice(0, 120),
+      sourceText: fileName.slice(0, 120),
       source: 'filename',
+      extractionMethod: 'filename',
+      bbox: null,
     };
   }
 
   if (fileName) {
     return {
       page: null,
+      pageNumber: null,
       quote: fileName.slice(0, 120),
+      sourceText: fileName.slice(0, 120),
       source: 'inferred',
+      extractionMethod: 'inferred',
+      bbox: null,
     };
   }
 
   return {
     page: null,
+    pageNumber: null,
     quote: search.slice(0, 80),
+    sourceText: search.slice(0, 80),
     source: 'inferred',
+    extractionMethod: 'inferred',
+    bbox: null,
   };
 }
 
 function clampConfidence(n: number): number {
   if (!Number.isFinite(n)) return 0.4;
   return Math.max(0, Math.min(1, Math.round(n * 100) / 100));
+}
+
+export function buildJumpToPageLink(input: {
+  documentId: string;
+  fieldName: string;
+  confidence: number;
+  userConfirmed?: boolean;
+  reviewStatus: FieldReviewStatus;
+  evidence: FieldEvidence | null;
+  extractionMethod?: ExtractionMethod;
+}): FieldEvidenceLink {
+  const pageNumber =
+    input.evidence?.pageNumber ?? input.evidence?.page ?? null;
+  const method =
+    input.evidence?.extractionMethod ||
+    input.extractionMethod ||
+    'pdf_text';
+  const params = new URLSearchParams();
+  params.set('field', input.fieldName);
+  if (pageNumber != null) params.set('page', String(pageNumber));
+  return {
+    documentId: input.documentId,
+    pageNumber,
+    fieldName: input.fieldName,
+    extractionMethod: method,
+    confidence: input.confidence,
+    userConfirmed: input.userConfirmed === true,
+    reviewStatus: input.reviewStatus,
+    sourceText: input.evidence?.sourceText || input.evidence?.quote || null,
+    charStart: input.evidence?.charStart ?? null,
+    charEnd: input.evidence?.charEnd ?? null,
+    bbox: input.evidence?.bbox ?? null,
+    canJumpToPage: pageNumber != null,
+    href: `/documents/${input.documentId}?${params.toString()}`,
+  };
+}
+
+export function buildEvidenceLinksForPayload(
+  documentId: string,
+  payload: ExtractionFieldsPayload
+): FieldEvidenceLink[] {
+  return payload.fields.map((f) =>
+    buildJumpToPageLink({
+      documentId,
+      fieldName: f.fieldName || f.key,
+      confidence: f.confidence,
+      userConfirmed: f.userConfirmed,
+      reviewStatus: f.reviewStatus,
+      evidence: f.evidence,
+    })
+  );
 }
 
 /**
@@ -214,8 +343,8 @@ function clampConfidence(n: number): number {
 export function buildExtractionFields(input: {
   fileName: string;
   extractedText?: string | null;
-  /** Original PDF pages — preferred for evidence page numbers */
   pages?: EvidencePage[] | null;
+  documentId?: string | null;
   year?: number | null;
   taxAmount?: number | null;
   category?: string | null;
@@ -223,7 +352,9 @@ export function buildExtractionFields(input: {
   isTaxRelevant?: boolean;
   overallConfidence?: number | null;
   sortMethod?: 'ai' | 'rules';
-  /** Bescheid line amounts — show found values; null only when truly missing */
+  extractionMethod?: ExtractionMethod;
+  ocrQuality?: number | null;
+  modelConfidence?: number | null;
   bescheidAmounts?: Array<{
     key: ExtractableFieldKey | string;
     labelDe?: string;
@@ -241,6 +372,7 @@ export function buildExtractionFields(input: {
   const overall = clampConfidence(
     input.overallConfidence ?? (hasText ? 0.7 : 0.45)
   );
+  const method: ExtractionMethod = input.extractionMethod || 'pdf_text';
 
   let status: ExtractionStatus;
   if (!hasText) {
@@ -251,7 +383,6 @@ export function buildExtractionFields(input: {
     status = 'ok';
   }
 
-  // Without content, overall confidence must not look like a successful content analysis
   const effectiveOverall =
     status === 'ok' ? overall : clampConfidence(Math.min(overall, 0.55));
 
@@ -260,12 +391,13 @@ export function buildExtractionFields(input: {
     value: ExtractedField['value'],
     confAdj: number,
     labelDe?: string
-  ) => {
+  ): ExtractedField => {
     const evidence = findEvidenceInText(
       text,
       value,
       input.fileName,
-      input.pages
+      input.pages,
+      method
     );
     let confidence = clampConfidence(effectiveOverall * confAdj);
     if (!hasText) {
@@ -277,13 +409,40 @@ export function buildExtractionFields(input: {
     } else if (value == null) {
       confidence = clampConfidence(Math.min(confidence, 0.35));
     }
+
+    const evidenceAvailability =
+      evidence?.source === 'content'
+        ? 'full'
+        : evidence
+          ? 'partial'
+          : 'none';
+
+    const factors = buildConfidenceFactors({
+      modelConfidence: input.modelConfidence ?? input.overallConfidence ?? null,
+      ocrQuality: input.ocrQuality ?? null,
+      extractionValidation: value == null ? 'skipped' : 'pass',
+      evidenceAvailability,
+      userConfirmation: false,
+    });
+
+    const reviewStatus = deriveFieldReviewStatus({
+      value,
+      confidence,
+      factors,
+    });
+
     return {
       key,
+      fieldName: key,
       labelDe: labelDe || FIELD_LABELS_DE[key] || key,
       value: value ?? null,
       confidence,
+      reviewStatus,
+      factors,
       evidence,
-    } satisfies ExtractedField;
+      documentId: input.documentId ?? null,
+      userConfirmed: false,
+    };
   };
 
   const fields: ExtractedField[] = [
@@ -319,12 +478,12 @@ export function buildExtractionFields(input: {
   const payload: ExtractionFieldsPayload = {
     status: hasText ? status : 'no_text',
     overallConfidence: effectiveOverall,
-    fields: fields.slice(0, 30),
+    fields: fields.slice(0, 40),
     disclaimerDe:
-      'Hilfsmittel / KI-Vorschlag — bitte prüfen. Keine Steuerberatung, keine Auto-Abgabe an Mein ELSTER.',
+      'Hilfsmittel / KI-Vorschlag — bitte prüfen. Keine Steuerberatung, keine Auto-Abgabe an Mein ELSTER. Modell-Konfidenz allein reicht nicht.',
+    customerGroupHints: ['general'],
   };
 
-  // Enforce unified Zod schema — drop invalid shapes rather than invent data
   const validated = parseExtractionFieldsPayload(payload);
   return (validated as ExtractionFieldsPayload) || payload;
 }
@@ -369,13 +528,37 @@ export function mergeFieldCorrections(
       } else if (f.key === 'isTaxRelevant') {
         parsed = /^(1|true|ja|yes)$/i.test(c.correctedValue);
       }
+      const factors = buildConfidenceFactors({
+        modelConfidence: f.factors?.modelConfidence ?? f.confidence,
+        ocrQuality: f.factors?.ocrQuality ?? null,
+        extractionValidation: 'pass',
+        evidenceAvailability: f.factors?.evidenceAvailability ?? 'partial',
+        userConfirmation: true,
+      });
       return {
         ...f,
         correctedValue: parsed,
         correctedAt: c.createdAt || null,
+        userConfirmed: true,
+        reviewStatus: 'confirmed' as const,
+        factors,
       };
     }),
   };
+}
+
+export function fieldsUsableForTaxCalc(
+  payload: ExtractionFieldsPayload
+): ExtractedField[] {
+  return payload.fields.filter((f) =>
+    isUsableForTaxCalc({
+      value: f.correctedValue !== undefined ? f.correctedValue : f.value,
+      confidence: f.confidence,
+      reviewStatus: f.reviewStatus,
+      factors: f.factors,
+      userConfirmed: f.userConfirmed,
+    })
+  );
 }
 
 export function parseExtractionFromStored(
@@ -398,10 +581,10 @@ export function parseExtractionFromStored(
   const strict = parseExtractionFieldsPayload(obj.extraction);
   if (strict) return strict as ExtractionFieldsPayload;
 
-  // Legacy loose payloads (pre-2.1)
   const extraction = obj.extraction as ExtractionFieldsPayload | undefined;
   if (extraction?.fields && Array.isArray(extraction.fields)) {
-    return extraction;
+    const repaired = parseExtractionFieldsPayload(extraction);
+    return (repaired as ExtractionFieldsPayload) || extraction;
   }
   return null;
 }

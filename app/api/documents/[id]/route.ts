@@ -5,6 +5,7 @@ import { unlink } from "fs/promises";
 import { existsSync } from "fs";
 import { formatDocumentResponse, resolveDocumentFilePath } from "@/lib/utils/documents";
 import {
+  buildEvidenceLinksForPayload,
   mergeFieldCorrections,
   parseExtractionFromStored,
 } from "@/lib/documents/field-evidence";
@@ -173,10 +174,17 @@ export async function GET(
       });
     }
 
+    const evidenceLinks =
+      extraction != null
+        ? buildEvidenceLinksForPayload(document.id, extraction)
+        : [];
+
     return NextResponse.json({
       document: {
         ...formatDocumentResponse(rest),
         extraction,
+        /** Jump-to-page ready evidence links — pageNumber null when unknown (no fakes) */
+        evidenceLinks,
         extractionStatus:
           document.extractionStatus || extraction?.status || null,
         fieldCorrections,

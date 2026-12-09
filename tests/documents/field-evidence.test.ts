@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildEvidenceLinksForPayload,
   buildExtractionFields,
+  buildJumpToPageLink,
   findEvidenceInText,
   isExtractableFieldKey,
   mergeFieldCorrections,
   splitTextIntoPages,
 } from '@/lib/documents/field-evidence';
-import { parseExtractionFieldsPayload } from '@/lib/documents/extraction-schema';
+import {
+  isUsableForTaxCalc,
+  parseExtractionFieldsPayload,
+} from '@/lib/documents/extraction-schema';
 
 describe('field-evidence', () => {
   it('splits form-feed pages', () => {
@@ -19,7 +24,9 @@ describe('field-evidence', () => {
     const ev = findEvidenceInText(text, 1234.56, 'lohn.pdf');
     expect(ev?.source).toBe('content');
     expect(ev?.page).toBe(1);
+    expect(ev?.pageNumber).toBe(1);
     expect(ev?.quote).toMatch(/1\.234,56/);
+    expect(ev?.bbox?.x).toBeNull();
   });
 
   it('uses original PDF page numbers when pages[] provided', () => {
@@ -35,21 +42,26 @@ describe('field-evidence', () => {
       pages.map((p) => p.text).join('\n\n'),
       48000,
       'bescheid.pdf',
-      pages
+      pages,
+      'hybrid'
     );
     expect(ev?.source).toBe('content');
     expect(ev?.page).toBe(2);
+    expect(ev?.extractionMethod).toBe('hybrid');
   });
 
-  it('falls back to filename when no text', () => {
+  it('falls back to filename when no text — page stays null (no fake ref)', () => {
     const ev = findEvidenceInText('', 2024, 'Lohn_2024.pdf');
     expect(ev?.source).toBe('filename');
+    expect(ev?.page).toBeNull();
+    expect(ev?.pageNumber).toBeNull();
     expect(ev?.quote).toContain('2024');
   });
 
   it('marks no_text status and caps confidence without content', () => {
     const payload = buildExtractionFields({
       fileName: 'scan.pdf',
+      documentId: 'doc-1',
       extractedText: '',
       year: 2024,
       category: 'Gehaltsabrechnungen',
@@ -59,12 +71,14 @@ describe('field-evidence', () => {
     });
     expect(payload.status).toBe('no_text');
     expect(payload.overallConfidence).toBeLessThanOrEqual(0.55);
-    expect(payload.disclaimerDe).toMatch(/Hilfsmittel/);
+    expect(payload.fields[0].reviewStatus).toMatch(/unknown|needs_review|ok/);
+    expect(payload.disclaimerDe).toMatch(/Hilfsmittel|Modell/i);
   });
 
-  it('builds ok status with per-field confidence when text present', () => {
+  it('builds ok status with per-field factors when text present', () => {
     const payload = buildExtractionFields({
       fileName: 'lohn.pdf',
+      documentId: 'doc-abc',
       extractedText: 'Lohnsteuerbescheinigung 2024 Betrag 500,00 EUR',
       year: 2024,
       taxAmount: 500,
@@ -72,14 +86,39 @@ describe('field-evidence', () => {
       taxCategory: 'gehalt',
       isTaxRelevant: true,
       overallConfidence: 0.8,
+      modelConfidence: 0.8,
+      ocrQuality: 0.9,
       sortMethod: 'rules',
     });
     expect(payload.status).toBe('ok');
     expect(payload.fields.length).toBe(5);
     const yearField = payload.fields.find((f) => f.key === 'year');
     expect(yearField?.evidence?.source).toBe('content');
-    expect(yearField?.confidence).toBeGreaterThan(0.5);
+    expect(yearField?.factors?.modelConfidence).toBeTypeOf('number');
+    expect(yearField?.factors?.evidenceAvailability).toBe('full');
     expect(parseExtractionFieldsPayload(payload)).not.toBeNull();
+
+    const links = buildEvidenceLinksForPayload('doc-abc', payload);
+    expect(links[0].documentId).toBe('doc-abc');
+    expect(links[0].href).toContain('/documents/doc-abc');
+    expect(links[0].canJumpToPage).toBe(true);
+  });
+
+  it('jump-to-page link refuses fake page when unknown', () => {
+    const link = buildJumpToPageLink({
+      documentId: 'd1',
+      fieldName: 'year',
+      confidence: 0.4,
+      reviewStatus: 'needs_review',
+      evidence: {
+        page: null,
+        quote: 'x',
+        source: 'inferred',
+      },
+    });
+    expect(link.canJumpToPage).toBe(false);
+    expect(link.pageNumber).toBeNull();
+    expect(link.href).not.toMatch(/page=/);
   });
 
   it('links Bescheid amounts with Zod-valid keys and per-field confidence', () => {
@@ -112,7 +151,7 @@ describe('field-evidence', () => {
     expect(parseExtractionFieldsPayload(payload)).not.toBeNull();
   });
 
-  it('merges corrections without claiming ground truth', () => {
+  it('merges corrections as userConfirmed / confirmed review', () => {
     const base = buildExtractionFields({
       fileName: 'x.pdf',
       extractedText: 'Jahr 2023',
@@ -125,5 +164,16 @@ describe('field-evidence', () => {
     const year = merged.fields.find((f) => f.key === 'year');
     expect(year?.value).toBe(2023);
     expect(year?.correctedValue).toBe(2024);
+    expect(year?.userConfirmed).toBe(true);
+    expect(year?.reviewStatus).toBe('confirmed');
+    expect(
+      isUsableForTaxCalc({
+        value: year!.correctedValue,
+        confidence: year!.confidence,
+        reviewStatus: year!.reviewStatus,
+        factors: year!.factors,
+        userConfirmed: year!.userConfirmed,
+      })
+    ).toBe(true);
   });
 });

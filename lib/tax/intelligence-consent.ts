@@ -1,24 +1,32 @@
 /**
- * Granular consent for optional Tax Intelligence (Hilfsmittel).
- * Document Intelligence remains the core product without these flags.
- * Stored in profileFieldMeta under __consent (no schema migration).
+ * RUN 2 — Granular reusable consent foundation for optional Personal Tax Intelligence.
+ * Document Intelligence (OCR/extract) remains usable without these purposes.
+ * Legacy consents must NOT auto-grant new purposes.
+ * Consent infra only — Learning Center / Scenario Simulator product surfaces stay gated.
  */
 
 export const INTELLIGENCE_CONSENT_META_KEY = '__consent';
 
-/** Purpose keys with independent grant + timestamp */
+/** RUN 2 purpose keys (granular, independently grantable). */
 export const TAX_INTELLIGENCE_PURPOSE_KEYS = [
-  'tax_intelligence',
-  'personalized_hints',
-  'optimizer',
+  'personal_tax_profile',
+  'tax_optimization',
   'learning_center',
   'scenario_simulator',
-  'product_improvement',
   'profiling',
+  'product_improvement',
 ] as const;
 
 export type TaxIntelligencePurposeKey =
   (typeof TAX_INTELLIGENCE_PURPOSE_KEYS)[number];
+
+/** Legacy purpose keys that may exist in stored meta — read/migrate carefully. */
+const LEGACY_PURPOSE_KEY_MAP: Record<string, TaxIntelligencePurposeKey> = {
+  // Explicit stored purpose renames only (same intent) — not soft-unlock
+  optimizer: 'tax_optimization',
+  personalized_hints: 'personal_tax_profile',
+  tax_intelligence: 'personal_tax_profile',
+};
 
 export type PurposeConsentRecord = {
   granted: boolean;
@@ -27,7 +35,7 @@ export type PurposeConsentRecord = {
 
 export type TaxIntelligenceConsent = {
   purposes: Record<TaxIntelligencePurposeKey, PurposeConsentRecord>;
-  /** Legacy mirrors for older UI / API clients */
+  /** Legacy mirrors for older UI / API clients — informational only */
   personalizedHints: boolean;
   productImprovement: boolean;
   updatedAt?: string;
@@ -37,17 +45,15 @@ export type TaxIntelligenceConsent = {
 export type PersonalTaxIntelligenceConsent = TaxIntelligenceConsent;
 
 export const INTELLIGENCE_CONSENT_NOTICE_DE =
-  'Optional: Tax Intelligence (Profil-Hinweise, Optimierer, Lernzentrum, Simulator). Hilfsmittel, keine Steuerberatung (StBerG), keine Garantie auf Ersparnis, kein Auto-ELSTER. Granulare Zwecke, jederzeit widerrufbar. Ungeprüfte Felder bleiben lokal.';
+  'Optional: Personal Tax Intelligence (Profil, Optimierungshinweise, Lernen, Simulator). Hilfsmittel, keine Steuerberatung (StBerG), keine Garantie auf Ersparnis, kein Auto-ELSTER. Granulare Zwecke, jederzeit widerrufbar. Document Intelligence (Upload/OCR) funktioniert ohne diese Einwilligung.';
 
 export const PURPOSE_LABELS_DE: Record<TaxIntelligencePurposeKey, string> = {
-  tax_intelligence:
-    'Tax Intelligence insgesamt freischalten (öffnet den Bereich „Meine Tax Intelligence“)',
-  personalized_hints:
-    'Personalisierte Orientierungshinweise aus meinen Belegen/Profil',
-  optimizer: 'Regelbasierter Optimierer (Katalog + Cockpit-Tipps)',
-  learning_center: 'Lernzentrum (kurze Erläuterungen zu WK, Belegen, Annahmen)',
-  scenario_simulator:
-    'Szenario-Simulator (illustrative What-if-Schätzungen)',
+  personal_tax_profile:
+    'Personal Tax Profile (Hinweise aus bestätigten Belegen/Profil)',
+  tax_optimization:
+    'Tax-Optimierungshinweise (regelbasiert, später freigeschaltet)',
+  learning_center: 'Lernzentrum (kurze Erläuterungen)',
+  scenario_simulator: 'Szenario-Simulator (illustrative What-if-Schätzungen)',
   product_improvement:
     'Anonymisierte Signale zur Produktverbesserung erlauben',
   profiling:
@@ -63,9 +69,8 @@ function emptyPurposes(): Record<
   PurposeConsentRecord
 > {
   return {
-    tax_intelligence: emptyPurpose(),
-    personalized_hints: emptyPurpose(),
-    optimizer: emptyPurpose(),
+    personal_tax_profile: emptyPurpose(),
+    tax_optimization: emptyPurpose(),
     learning_center: emptyPurpose(),
     scenario_simulator: emptyPurpose(),
     product_improvement: emptyPurpose(),
@@ -103,42 +108,36 @@ export function parseIntelligenceConsent(
     if (!c || typeof c !== 'object' || Array.isArray(c)) return empty;
     const o = c as Record<string, unknown>;
 
-    // Legacy boolean flags
-    const legacyHints = o.personalizedHints === true;
-    const legacyProduct = o.productImprovement === true;
-
     const rawPurposes =
       o.purposes && typeof o.purposes === 'object' && !Array.isArray(o.purposes)
         ? (o.purposes as Record<string, unknown>)
         : null;
 
-    for (const key of TAX_INTELLIGENCE_PURPOSE_KEYS) {
-      if (rawPurposes && key in rawPurposes) {
-        purposes[key] = parsePurposeRecord(rawPurposes[key]);
-      } else if (key === 'personalized_hints' && legacyHints) {
-        purposes[key] = {
-          granted: true,
-          updatedAt: typeof o.updatedAt === 'string' ? o.updatedAt : null,
-        };
-      } else if (key === 'product_improvement' && legacyProduct) {
-        purposes[key] = {
-          granted: true,
-          updatedAt: typeof o.updatedAt === 'string' ? o.updatedAt : null,
-        };
-      } else if (
-        (key === 'tax_intelligence' ||
-          key === 'optimizer' ||
-          key === 'learning_center' ||
-          key === 'scenario_simulator' ||
-          key === 'profiling') &&
-        legacyHints
-      ) {
-        // Soft migrate: older personalizedHints opt-in unlocks core TI features
-        purposes[key] = {
-          granted: true,
-          updatedAt: typeof o.updatedAt === 'string' ? o.updatedAt : null,
-        };
+    if (rawPurposes) {
+      // 1) Current keys
+      for (const key of TAX_INTELLIGENCE_PURPOSE_KEYS) {
+        if (key in rawPurposes) {
+          purposes[key] = parsePurposeRecord(rawPurposes[key]);
+        }
       }
+      // 2) Explicit legacy purpose key renames only (already stored as purposes.*)
+      for (const [legacyKey, nextKey] of Object.entries(LEGACY_PURPOSE_KEY_MAP)) {
+        if (!(legacyKey in rawPurposes)) continue;
+        // Do not override if new key already present
+        if (rawPurposes[nextKey] !== undefined) continue;
+        const rec = parsePurposeRecord(rawPurposes[legacyKey]);
+        if (rec.granted) purposes[nextKey] = rec;
+      }
+    }
+
+    // Legacy top-level booleans: ONLY map productImprovement → product_improvement
+    // Do NOT auto-grant personal_tax_profile / tax_optimization / learning / simulator / profiling
+    // from personalizedHints (RUN 2 rule: legacy must not auto-grant new purposes).
+    if (o.productImprovement === true && !purposes.product_improvement.granted) {
+      purposes.product_improvement = {
+        granted: true,
+        updatedAt: typeof o.updatedAt === 'string' ? o.updatedAt : null,
+      };
     }
 
     const updatedAt =
@@ -146,7 +145,7 @@ export function parseIntelligenceConsent(
 
     return {
       purposes,
-      personalizedHints: purposes.personalized_hints.granted,
+      personalizedHints: purposes.personal_tax_profile.granted,
       productImprovement: purposes.product_improvement.granted,
       updatedAt,
     };
@@ -155,31 +154,71 @@ export function parseIntelligenceConsent(
   }
 }
 
+/** True if any Personal TI purpose is granted (Document Intelligence stays independent). */
 export function hasTaxIntelligenceConsent(
   consent: TaxIntelligenceConsent
 ): boolean {
-  return consent.purposes.tax_intelligence.granted === true;
+  return TAX_INTELLIGENCE_PURPOSE_KEYS.some(
+    (k) => consent.purposes[k].granted === true
+  );
 }
 
 export function hasPurposeConsent(
   consent: TaxIntelligenceConsent,
   purpose: TaxIntelligencePurposeKey
 ): boolean {
-  if (purpose === 'tax_intelligence') {
-    return consent.purposes.tax_intelligence.granted;
+  return consent.purposes[purpose].granted === true;
+}
+
+/**
+ * Compatibility helper for older callers that still pass 'optimizer' etc.
+ * Maps legacy aliases then checks current purpose.
+ */
+export function hasPurposeConsentCompat(
+  consent: TaxIntelligenceConsent,
+  purpose: string
+): boolean {
+  if (
+    (TAX_INTELLIGENCE_PURPOSE_KEYS as readonly string[]).includes(purpose)
+  ) {
+    return hasPurposeConsent(
+      consent,
+      purpose as TaxIntelligencePurposeKey
+    );
   }
-  // Feature purposes require master gate
-  return (
-    consent.purposes.tax_intelligence.granted &&
-    consent.purposes[purpose].granted
-  );
+  const mapped = LEGACY_PURPOSE_KEY_MAP[purpose];
+  if (mapped) return hasPurposeConsent(consent, mapped);
+  return false;
 }
 
 export type ConsentPatch = {
   personalizedHints?: boolean;
   productImprovement?: boolean;
-  purposes?: Partial<Record<TaxIntelligencePurposeKey, boolean>>;
+  purposes?: Partial<
+    Record<TaxIntelligencePurposeKey | string, boolean>
+  >;
 };
+
+function normalizePurposePatch(
+  purposes: ConsentPatch['purposes']
+): Partial<Record<TaxIntelligencePurposeKey, boolean>> {
+  if (!purposes) return {};
+  const out: Partial<Record<TaxIntelligencePurposeKey, boolean>> = {};
+  for (const [rawKey, granted] of Object.entries(purposes)) {
+    if (typeof granted !== 'boolean') continue;
+    if (
+      (TAX_INTELLIGENCE_PURPOSE_KEYS as readonly string[]).includes(rawKey)
+    ) {
+      out[rawKey as TaxIntelligencePurposeKey] = granted;
+      continue;
+    }
+    const mapped = LEGACY_PURPOSE_KEY_MAP[rawKey];
+    if (mapped && out[mapped] === undefined) {
+      out[mapped] = granted;
+    }
+  }
+  return out;
+}
 
 export function mergeIntelligenceConsentIntoMeta(
   profileFieldMetaRaw: string | null | undefined,
@@ -205,41 +244,31 @@ export function mergeIntelligenceConsentIntoMeta(
     purposes[key] = { granted, updatedAt: now };
   };
 
-  if (next.purposes) {
-    for (const key of TAX_INTELLIGENCE_PURPOSE_KEYS) {
-      if (typeof next.purposes[key] === 'boolean') {
-        apply(key, next.purposes[key]!);
-      }
+  const normalizedPurposes = normalizePurposePatch(next.purposes);
+  for (const key of TAX_INTELLIGENCE_PURPOSE_KEYS) {
+    if (typeof normalizedPurposes[key] === 'boolean') {
+      apply(key, normalizedPurposes[key]!);
     }
   }
 
-  // Legacy mirrors → purpose keys
+  // Legacy mirrors → ONLY the matching purpose (no cascade to other purposes)
   if (typeof next.personalizedHints === 'boolean') {
-    apply('personalized_hints', next.personalizedHints);
-    // Turning on legacy hints without master: also enable master + common features
-    if (next.personalizedHints) {
-      apply('tax_intelligence', true);
-      apply('optimizer', true);
-      apply('learning_center', true);
-      apply('scenario_simulator', true);
-      apply('profiling', true);
-    }
+    apply('personal_tax_profile', next.personalizedHints);
   }
   if (typeof next.productImprovement === 'boolean') {
     apply('product_improvement', next.productImprovement);
   }
 
-  // If master turned off, leave other purpose flags as stored but gate via hasPurposeConsent
   root[INTELLIGENCE_CONSENT_META_KEY] = {
     purposes,
-    personalizedHints: purposes.personalized_hints.granted,
+    personalizedHints: purposes.personal_tax_profile.granted,
     productImprovement: purposes.product_improvement.granted,
     updatedAt: now,
   };
   return JSON.stringify(root);
 }
 
-/** Withdraw all Tax Intelligence purposes (right to withdraw). */
+/** Withdraw all Personal TI purposes (right to withdraw) — stops TI processing gates. */
 export function withdrawAllIntelligenceConsent(
   profileFieldMetaRaw: string | null | undefined
 ): string {
@@ -251,4 +280,9 @@ export function withdrawAllIntelligenceConsent(
     productImprovement: false,
   };
   return mergeIntelligenceConsentIntoMeta(profileFieldMetaRaw, patch);
+}
+
+/** Document Intelligence does not require Personal TI consent. */
+export function documentIntelligenceRequiresConsent(): false {
+  return false;
 }

@@ -32,6 +32,7 @@ describe('missing-documents (DE Hilfsmittel)', () => {
           name: 'Lohnsteuerbescheinigung_2024.pdf',
           year: 2024,
           categoryName: 'Gehaltsabrechnungen',
+          taxRelevantStatus: 'relevant',
         },
       ],
     });

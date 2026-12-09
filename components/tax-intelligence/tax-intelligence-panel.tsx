@@ -60,6 +60,7 @@ type TiPayload = {
     learning: boolean;
     simulator: boolean;
     personalizedHints: boolean;
+    personalTaxProfile?: boolean;
   };
   profileSummary?: {
     name: string | null;
@@ -205,7 +206,7 @@ export function TaxIntelligencePanel() {
         : {
             intelligenceConsent: {
               purposes: purposeDraft ?? undefined,
-              personalizedHints: purposeDraft?.personalized_hints,
+              personalizedHints: purposeDraft?.personal_tax_profile,
               productImprovement: purposeDraft?.product_improvement,
             },
           };
@@ -262,7 +263,9 @@ export function TaxIntelligencePanel() {
     if (!enabled) return new Set<TabId>(['consent']);
     return new Set<TabId>([
       'consent',
-      'profile',
+      ...(data?.features?.personalTaxProfile || data?.features?.personalizedHints
+        ? (['profile'] as TabId[])
+        : []),
       ...(data?.features?.optimizer ? (['optimizer'] as TabId[]) : []),
       ...(data?.features?.learning ? (['learn'] as TabId[]) : []),
       ...(data?.features?.simulator ? (['simulator'] as TabId[]) : []),
@@ -347,15 +350,6 @@ export function TaxIntelligencePanel() {
                         ? {
                             ...prev,
                             [key]: e.target.checked,
-                            ...(key === 'tax_intelligence' && e.target.checked
-                              ? {
-                                  personalized_hints: true,
-                                  optimizer: true,
-                                  learning_center: true,
-                                  scenario_simulator: true,
-                                  profiling: true,
-                                }
-                              : {}),
                           }
                         : prev
                     )
