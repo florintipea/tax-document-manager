@@ -24,6 +24,7 @@ export type BescheidAmountKey =
   | 'aussergewoehnlicheBelastungen'
   | 'kinderfreibetrag'
   | 'kinderzuschlag'
+  | 'sparerpauschbetrag'
   | 'spouseIncome'
   | 'foreignEmploymentIncome'
   | 'foreignWithholdingTax'
@@ -57,6 +58,7 @@ const LABELS: Record<BescheidAmountKey, string> = {
   aussergewoehnlicheBelastungen: 'Außergewöhnliche Belastungen',
   kinderfreibetrag: 'Kinderfreibetrag',
   kinderzuschlag: 'Kinderzuschlag',
+  sparerpauschbetrag: 'Sparerpauschbetrag',
   spouseIncome: 'Einkünfte Ehegatte',
   foreignEmploymentIncome: 'Ausländischer Arbeitslohn',
   foreignWithholdingTax: 'Quellensteuer Ausland',
@@ -187,7 +189,13 @@ export function buildBescheidAmountBreakdown(
       key: 'kinderzuschlag',
       labelDe: LABELS.kinderzuschlag,
       value: pe.kinderzuschlag ?? null,
-      kind: 'unknown',
+      kind: 'expense',
+    },
+    {
+      key: 'sparerpauschbetrag',
+      labelDe: LABELS.sparerpauschbetrag,
+      value: pe.sparerpauschbetrag ?? null,
+      kind: 'expense',
     },
     {
       key: 'foreignEmploymentIncome',
