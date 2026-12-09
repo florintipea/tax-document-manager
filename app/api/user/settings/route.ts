@@ -27,9 +27,16 @@ import {
 } from '@/lib/tax/field-provenance';
 import {
   INTELLIGENCE_CONSENT_NOTICE_DE,
+  PURPOSE_LABELS_DE,
   mergeIntelligenceConsentIntoMeta,
   parseIntelligenceConsent,
+  withdrawAllIntelligenceConsent,
 } from '@/lib/tax/intelligence-consent';
+import {
+  DSGVO_PROFILING_NOTICE_DE,
+  RIGHT_TO_CORRECT_WITHDRAW_DE,
+  STBERG_DISCLAIMER_DE,
+} from '@/lib/tax/legal-disclaimers';
 
 const anredeSchema = z.enum(ANREDE_OPTIONS).nullable().optional();
 const religionSchema = z.enum(RELIGION_OPTIONS).nullable().optional();
@@ -54,13 +61,26 @@ const updateSchema = z.object({
   confirmAllProfileFields: z.boolean().optional(),
   /** Confirm specific keys only */
   confirmProfileFields: z.array(z.string().min(1).max(80)).max(80).optional(),
-  /** Optional Personal Tax Intelligence consent (Hilfsmittel stub) */
+  /** Optional Tax Intelligence consent (granular purposes, Hilfsmittel) */
   intelligenceConsent: z
     .object({
       personalizedHints: z.boolean().optional(),
       productImprovement: z.boolean().optional(),
+      purposes: z
+        .object({
+          tax_intelligence: z.boolean().optional(),
+          personalized_hints: z.boolean().optional(),
+          optimizer: z.boolean().optional(),
+          learning_center: z.boolean().optional(),
+          scenario_simulator: z.boolean().optional(),
+          product_improvement: z.boolean().optional(),
+          profiling: z.boolean().optional(),
+        })
+        .optional(),
     })
     .optional(),
+  /** Withdraw all Tax Intelligence purposes */
+  withdrawIntelligenceConsent: z.boolean().optional(),
 
   // Primary Steuerprofil
   anrede: anredeSchema,
@@ -226,6 +246,12 @@ export async function GET() {
       },
       intelligenceConsent: parseIntelligenceConsent(rawMeta),
       intelligenceConsentNoticeDe: INTELLIGENCE_CONSENT_NOTICE_DE,
+      intelligencePurposeLabelsDe: PURPOSE_LABELS_DE,
+      legalNoticesDe: {
+        stberg: STBERG_DISCLAIMER_DE,
+        dsgvoProfiling: DSGVO_PROFILING_NOTICE_DE,
+        rightToCorrectWithdraw: RIGHT_TO_CORRECT_WITHDRAW_DE,
+      },
     });
   } catch (error) {
     console.error('Get settings error:', error);
@@ -322,9 +348,11 @@ export async function PATCH(request: NextRequest) {
       ? (data.confirmProfileFields as string[])
       : [];
     const intelligenceConsentPatch = data.intelligenceConsent;
+    const withdrawIntelligence = data.withdrawIntelligenceConsent === true;
     delete data.confirmAllProfileFields;
     delete data.confirmProfileFields;
     delete data.intelligenceConsent;
+    delete data.withdrawIntelligenceConsent;
 
     let profileFieldMetaUpdate: string | undefined;
     const touchedTrustKeys = Object.keys(data).filter((k) =>
@@ -334,7 +362,8 @@ export async function PATCH(request: NextRequest) {
       touchedTrustKeys.length > 0 ||
       confirmAll ||
       confirmKeys.length > 0 ||
-      intelligenceConsentPatch
+      intelligenceConsentPatch ||
+      withdrawIntelligence
     ) {
       const current = await db.user.findUnique({
         where: { id: userId },
@@ -366,7 +395,9 @@ export async function PATCH(request: NextRequest) {
         })(),
         ...meta,
       });
-      if (intelligenceConsentPatch) {
+      if (withdrawIntelligence) {
+        metaRaw = withdrawAllIntelligenceConsent(metaRaw);
+      } else if (intelligenceConsentPatch) {
         metaRaw = mergeIntelligenceConsentIntoMeta(
           metaRaw,
           intelligenceConsentPatch
@@ -414,6 +445,12 @@ export async function PATCH(request: NextRequest) {
       },
       intelligenceConsent: parseIntelligenceConsent(rawOut),
       intelligenceConsentNoticeDe: INTELLIGENCE_CONSENT_NOTICE_DE,
+      intelligencePurposeLabelsDe: PURPOSE_LABELS_DE,
+      legalNoticesDe: {
+        stberg: STBERG_DISCLAIMER_DE,
+        dsgvoProfiling: DSGVO_PROFILING_NOTICE_DE,
+        rightToCorrectWithdraw: RIGHT_TO_CORRECT_WITHDRAW_DE,
+      },
     });
   } catch (error) {
     console.error('Update settings error:', error);

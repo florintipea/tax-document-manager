@@ -360,9 +360,18 @@
     "dokumente": "Dokumente",
     "aiSteuerberater": "KI-Steuer-Assistent",
     "steuererklaerung": "ELSTER-Assistent",
+    "taxIntelligence": "Meine Tax Intelligence",
     "appSection": "App",
     "adminSection": "Administration",
     "adminHub": "Admin-Zentrale"
+  },
+  "taxIntelligence": {
+    "title": "Meine Tax Intelligence",
+    "subtitle": "Optionaler Hilfsmittel-Bereich — nur mit Einwilligung. Keine Steuerberatung, keine Garantie, kein Auto-ELSTER.",
+    "stberg": "Keine Steuerberatung im Sinne des StBerG.",
+    "noGuarantee": "Keine Garantie auf Steuerersparnis.",
+    "noAutoElster": "Kein automatischer ELSTER-Submit.",
+    "dsgvo": "Profilbasierte Hinweise sind optional und widerrufbar (Transparenz analog Art. 22 DSGVO)."
   },
   "legal": {
     "impressum": "Impressum",

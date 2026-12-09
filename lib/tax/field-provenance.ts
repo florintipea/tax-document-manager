@@ -23,6 +23,8 @@ export type FieldProvenanceSource =
   | 'ai'
   | 'user';
 
+export type FieldTrustLevel = 'low' | 'medium' | 'high';
+
 export interface ProfileFieldProvenance {
   /** Canonical trust state */
   status: FieldProvenanceStatus;
@@ -30,6 +32,10 @@ export interface ProfileFieldProvenance {
   needsReview: boolean;
   confidence?: number;
   source?: FieldProvenanceSource;
+  /** Tax year this fact refers to (when known) */
+  year?: number;
+  /** Soft trust band derived from confidence / confirmation */
+  trust?: FieldTrustLevel;
   importedAt?: string;
   confirmedAt?: string;
   /** Soft: OCR/AI uncertain but still imported */
@@ -89,18 +95,52 @@ export function normalizeProvenanceEntry(
         ? 'user'
         : 'prior_bescheid';
 
+  const confidence =
+    typeof o.confidence === 'number' && Number.isFinite(o.confidence)
+      ? o.confidence
+      : undefined;
+  const year =
+    typeof o.year === 'number' && Number.isFinite(o.year)
+      ? Math.trunc(o.year)
+      : undefined;
+  const trust =
+    o.trust === 'low' || o.trust === 'medium' || o.trust === 'high'
+      ? o.trust
+      : deriveTrustLevel(status, confidence);
+
   return {
     status,
     needsReview: status !== 'user_confirmed',
-    confidence:
-      typeof o.confidence === 'number' && Number.isFinite(o.confidence)
-        ? o.confidence
-        : undefined,
+    confidence,
     source,
+    year,
+    trust,
     importedAt: typeof o.importedAt === 'string' ? o.importedAt : undefined,
     confirmedAt: typeof o.confirmedAt === 'string' ? o.confirmedAt : undefined,
     relevanceUnclear: o.relevanceUnclear === true,
   };
+}
+
+export function deriveTrustLevel(
+  status: FieldProvenanceStatus,
+  confidence?: number
+): FieldTrustLevel {
+  if (status === 'user_confirmed') return 'high';
+  if (status === 'extracted') return 'low';
+  if (confidence != null && confidence >= 0.75) return 'medium';
+  if (confidence != null && confidence < 0.45) return 'low';
+  return 'medium';
+}
+
+/**
+ * Facts layer guard: never blindly overwrite user-confirmed values.
+ * pending_review / extracted / missing may be refreshed from imports.
+ */
+export function shouldOverwriteField(
+  meta: ProfileFieldMetaMap,
+  key: string
+): boolean {
+  return !isUserConfirmedField(meta, key);
 }
 
 export function parseProfileFieldMeta(
@@ -151,13 +191,17 @@ export function markPendingReview(
     confidence?: number;
     source?: FieldProvenanceSource;
     relevanceUnclear?: boolean;
+    year?: number;
   } = {}
 ): ProfileFieldProvenance {
+  const status = 'pending_review' as const;
   return {
-    status: 'pending_review',
+    status,
     needsReview: true,
     confidence: opts.confidence,
     source: opts.source ?? 'prior_bescheid',
+    year: opts.year,
+    trust: deriveTrustLevel(status, opts.confidence),
     importedAt: new Date().toISOString(),
     relevanceUnclear: opts.relevanceUnclear === true,
   };
@@ -171,6 +215,8 @@ export function markUserConfirmed(
     needsReview: false,
     confidence: prev?.confidence ?? 1,
     source: 'user',
+    year: prev?.year,
+    trust: 'high',
     importedAt: prev?.importedAt,
     confirmedAt: new Date().toISOString(),
     relevanceUnclear: false,
@@ -178,13 +224,20 @@ export function markUserConfirmed(
 }
 
 export function markExtracted(
-  opts: { confidence?: number; relevanceUnclear?: boolean } = {}
+  opts: {
+    confidence?: number;
+    relevanceUnclear?: boolean;
+    year?: number;
+  } = {}
 ): ProfileFieldProvenance {
+  const status = 'extracted' as const;
   return {
-    status: 'extracted',
+    status,
     needsReview: true,
     confidence: opts.confidence,
     source: 'prior_bescheid',
+    year: opts.year,
+    trust: deriveTrustLevel(status, opts.confidence),
     relevanceUnclear: opts.relevanceUnclear === true,
   };
 }

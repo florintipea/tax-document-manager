@@ -30,6 +30,7 @@ export default auth((req) => {
         pathname.startsWith("/settings") ||
         pathname.startsWith("/tax-forms") ||
         pathname.startsWith("/steuererklaerung") ||
+        pathname.startsWith("/tax-intelligence") ||
         pathname.startsWith("/support") ||
         pathname.startsWith("/interview") ||
         pathname.startsWith("/admin"))
@@ -48,6 +49,7 @@ export default auth((req) => {
       pathname.startsWith("/settings") ||
       pathname.startsWith("/tax-forms") ||
       pathname.startsWith("/steuererklaerung") ||
+      pathname.startsWith("/tax-intelligence") ||
       pathname.startsWith("/support") ||
       pathname.startsWith("/interview") ||
       pathname.startsWith("/admin")
@@ -106,6 +108,8 @@ export const config = {
     "/tax-forms/:path*",
     "/steuererklaerung",
     "/steuererklaerung/:path*",
+    "/tax-intelligence",
+    "/tax-intelligence/:path*",
     "/support",
     "/support/:path*",
     "/interview",

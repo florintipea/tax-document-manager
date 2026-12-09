@@ -286,9 +286,18 @@
     "dokumente": "Documents",
     "aiSteuerberater": "AI tax assistant",
     "steuererklaerung": "ELSTER assistant",
+    "taxIntelligence": "My Tax Intelligence",
     "appSection": "App",
     "adminSection": "Administration",
     "adminHub": "Admin Hub"
+  },
+  "taxIntelligence": {
+    "title": "My Tax Intelligence",
+    "subtitle": "Optional helper area — consent required. Not tax advice, no guaranteed savings, no auto ELSTER.",
+    "stberg": "Not tax advice under German StBerG.",
+    "noGuarantee": "No guaranteed tax savings.",
+    "noAutoElster": "No automatic ELSTER submit.",
+    "dsgvo": "Profile-based hints are optional and withdrawable (Art. 22 GDPR-style transparency)."
   },
   "legal": {
     "impressum": "Legal notice",

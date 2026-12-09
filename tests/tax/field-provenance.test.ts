@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   confirmAllPending,
+  deriveTrustLevel,
   filterProfileForExport,
   isExportEligibleField,
   isUserConfirmedField,
@@ -9,6 +10,7 @@ import {
   normalizeProvenanceEntry,
   parseProfileFieldMeta,
   provenanceLabelDe,
+  shouldOverwriteField,
 } from '@/lib/tax/field-provenance';
 
 describe('field provenance 3-state', () => {
@@ -67,10 +69,27 @@ describe('field provenance 3-state', () => {
   });
 
   it('markPendingReview sets importedAt and zur Prüfung', () => {
-    const p = markPendingReview({ relevanceUnclear: true, confidence: 0.3 });
+    const p = markPendingReview({
+      relevanceUnclear: true,
+      confidence: 0.3,
+      year: 2024,
+    });
     expect(p.status).toBe('pending_review');
     expect(p.relevanceUnclear).toBe(true);
     expect(p.importedAt).toBeTruthy();
+    expect(p.year).toBe(2024);
+    expect(p.trust).toBe('low');
     expect(provenanceLabelDe(p)).toMatch(/unklar/i);
+  });
+
+  it('does not overwrite user_confirmed facts', () => {
+    const meta = {
+      vorname: markUserConfirmed(null),
+      nachname: markPendingReview({ year: 2024 }),
+    };
+    expect(shouldOverwriteField(meta, 'vorname')).toBe(false);
+    expect(shouldOverwriteField(meta, 'nachname')).toBe(true);
+    expect(shouldOverwriteField(meta, 'missing')).toBe(true);
+    expect(deriveTrustLevel('user_confirmed')).toBe('high');
   });
 });

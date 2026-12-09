@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { AuthenticatedLayout } from "@/components/layout/authenticated-layout";
 import { Loading } from "@/components/ui/loading";
-import { FileText, Calculator, Shield, TrendingUp, ClipboardCheck } from "lucide-react";
+import { FileText, Calculator, Shield, TrendingUp, ClipboardCheck, Brain } from "lucide-react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { BillingOverviewWidget } from "@/components/dashboard/billing-overview-widget";
@@ -100,6 +100,13 @@ export default function DashboardPage() {
               Hilfsmittel / unverbindliche Schätzung — keine Steuerberatung, kein
               offizieller Bescheid, kein ELSTER-Auto-Submit.
             </p>
+            <Link
+              href="/tax-intelligence"
+              className="mt-3 inline-flex items-center gap-2 text-sm text-blue-700 underline dark:text-blue-300"
+            >
+              <Brain className="h-4 w-4" />
+              Meine Tax Intelligence (optional, Einwilligung)
+            </Link>
           </div>
 
           <TwoFactorNudge enabled={twoFactorEnabled} />

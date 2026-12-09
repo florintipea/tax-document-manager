@@ -26,6 +26,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Gauge,
+  Brain,
 } from "lucide-react";
 import { useState, useEffect, useCallback, type ComponentType } from "react";
 import { cn } from "@/lib/utils/cn";
@@ -151,6 +152,13 @@ export function AppSidebar() {
       icon: Bot,
       highlight: true,
       highlightLabel: tr("nav.aiSteuerberater", "KI-Steuer-Assistent"),
+    },
+    {
+      href: "/tax-intelligence",
+      label: tr("nav.taxIntelligence", "Tax Intelligence"),
+      icon: Brain,
+      highlight: true,
+      highlightLabel: tr("nav.taxIntelligence", "Meine Tax Intelligence"),
     },
     { href: "/support", label: "Hilfe", icon: LifeBuoy },
     { href: "/settings", label: tr("common.settings", "Einstellungen"), icon: Settings },

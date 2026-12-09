@@ -581,10 +581,15 @@ function SettingsPageContent() {
                     </div>
                     <div className="rounded-lg border border-gray-200 dark:border-gray-700 p-4 space-y-3">
                       <h3 className="text-sm font-semibold text-gray-900 dark:text-white">
-                        Personal Tax Intelligence (optional)
+                        Tax Intelligence (optional)
                       </h3>
                       <p className="text-xs text-gray-600 dark:text-gray-400">
                         {intelligenceNoticeDe}
+                      </p>
+                      <p className="text-xs text-gray-500 dark:text-gray-400">
+                        Document Intelligence bleibt Kern. Tax Intelligence
+                        (Optimierer, Lernzentrum, Simulator) nur mit Einwilligung —
+                        keine Steuerberatung, keine Garantie, kein Auto-ELSTER.
                       </p>
                       <label className="flex items-start gap-2 text-sm text-gray-800 dark:text-gray-200">
                         <input
@@ -599,8 +604,8 @@ function SettingsPageContent() {
                           }
                         />
                         <span>
-                          Personalisierte Orientierungshinweise aus meinen Belegen
-                          erlauben (Hilfsmittel, keine Steuerberatung)
+                          Tax Intelligence freischalten (inkl. personalisierte
+                          Hinweise — Hilfsmittel)
                         </span>
                       </label>
                       <label className="flex items-start gap-2 text-sm text-gray-800 dark:text-gray-200">
@@ -619,54 +624,62 @@ function SettingsPageContent() {
                           Anonymisierte Signale zur Produktverbesserung erlauben
                         </span>
                       </label>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={consentBusy}
-                        isLoading={consentBusy}
-                        onClick={async () => {
-                          setConsentBusy(true);
-                          try {
-                            const res = await fetch("/api/user/settings", {
-                              method: "PATCH",
-                              headers: { "Content-Type": "application/json" },
-                              body: JSON.stringify({
-                                intelligenceConsent,
-                              }),
-                            });
-                            const data = await res.json().catch(() => ({}));
-                            if (!res.ok) {
-                              throw new Error(
-                                typeof data.error === "string"
-                                  ? data.error
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={consentBusy}
+                          isLoading={consentBusy}
+                          onClick={async () => {
+                            setConsentBusy(true);
+                            try {
+                              const res = await fetch("/api/user/settings", {
+                                method: "PATCH",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({
+                                  intelligenceConsent,
+                                }),
+                              });
+                              const data = await res.json().catch(() => ({}));
+                              if (!res.ok) {
+                                throw new Error(
+                                  typeof data.error === "string"
+                                    ? data.error
+                                    : "Speichern fehlgeschlagen"
+                                );
+                              }
+                              if (data.intelligenceConsent) {
+                                setIntelligenceConsent({
+                                  personalizedHints: Boolean(
+                                    data.intelligenceConsent.personalizedHints
+                                  ),
+                                  productImprovement: Boolean(
+                                    data.intelligenceConsent.productImprovement
+                                  ),
+                                });
+                              }
+                              toast.success("Einwilligung gespeichert");
+                            } catch (err) {
+                              toast.error(
+                                err instanceof Error
+                                  ? err.message
                                   : "Speichern fehlgeschlagen"
                               );
+                            } finally {
+                              setConsentBusy(false);
                             }
-                            if (data.intelligenceConsent) {
-                              setIntelligenceConsent({
-                                personalizedHints: Boolean(
-                                  data.intelligenceConsent.personalizedHints
-                                ),
-                                productImprovement: Boolean(
-                                  data.intelligenceConsent.productImprovement
-                                ),
-                              });
-                            }
-                            toast.success("Einwilligung gespeichert");
-                          } catch (err) {
-                            toast.error(
-                              err instanceof Error
-                                ? err.message
-                                : "Speichern fehlgeschlagen"
-                            );
-                          } finally {
-                            setConsentBusy(false);
-                          }
-                        }}
-                      >
-                        Einwilligung speichern
-                      </Button>
+                          }}
+                        >
+                          Einwilligung speichern
+                        </Button>
+                        <a
+                          href="/tax-intelligence?tab=consent"
+                          className="inline-flex items-center text-sm text-blue-700 underline dark:text-blue-300"
+                        >
+                          Granulare Zwecke / Widerruf → Meine Tax Intelligence
+                        </a>
+                      </div>
                     </div>
                     <Button variant="primary" onClick={handleSave} isLoading={isSaving}>
                       {t("settings.savePreferences")}
