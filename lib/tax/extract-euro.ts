@@ -163,3 +163,14 @@ export function extractLabeledAmounts(
   }
   return amounts;
 }
+
+export function extractDateHint(text: string): string | null {
+  const m = text.match(
+    /\b(\d{1,2})[./](\d{1,2})[./](20\d{2})\b|\b(20\d{2})-(\d{2})-(\d{2})\b/
+  );
+  if (!m) return null;
+  if (m[4]) return `${m[4]}-${m[5]}-${m[6]}`;
+  const d = m[1].padStart(2, '0');
+  const mo = m[2].padStart(2, '0');
+  return `${m[3]}-${mo}-${d}`;
+}
