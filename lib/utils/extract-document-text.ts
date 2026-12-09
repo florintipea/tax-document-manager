@@ -29,9 +29,21 @@ import {
   compactOcrPartialForStore,
   type OcrPartialState,
 } from '@/lib/documents/ocr-partial';
-import { uploadLimits } from '@/lib/utils/upload-limits';
+import {
+  OCR_MAX_BYTES,
+  OCR_MAX_LANGS,
+  OCR_PAGES_PER_CHUNK,
+  PDF_SCAN_OCR_MAX_PDF_BYTES,
+  PDF_SCAN_OCR_SCALE,
+  pdfOcrLimits,
+} from '@/lib/utils/pdf-ocr-limits';
 
-export { PDF_SCAN_OCR_MAX_PAGES, resolveOcrProcessLimit };
+export {
+  PDF_SCAN_OCR_MAX_PAGES,
+  resolveOcrProcessLimit,
+  OCR_PAGES_PER_CHUNK,
+  pdfOcrLimits,
+};
 
 /** Meaningful text threshold — whitespace-only / tiny extracts count as scan. */
 export const MIN_PDF_TEXT_CHARS = 40;
@@ -58,6 +70,7 @@ export type ExtractionNote =
   | 'pdf_scan_ocr_failed'
   | 'pdf_scan_ocr_skipped'
   | 'pdf_password_protected'
+  | 'pdf_corrupt'
   | 'ocr_disabled'
   | 'ocr_failed'
   | 'ocr_skipped_large'
@@ -90,6 +103,11 @@ export interface ExtractDocumentTextResult {
    * and schedule another job invocation. Never true when mid-chunk incomplete.
    */
   complete?: boolean;
+  /**
+   * Quick Preview early-stop, OCR safety-cap truncation, or mid-chunk resume.
+   * Full Document Intelligence only sets this when truncated by OCR max / resume.
+   */
+  isPartial?: boolean;
   /** Durable cursor for multi-invocation OCR */
   ocrPartial?: OcrPartialState;
   /** Mode that produced this result */
@@ -131,12 +149,6 @@ export type ExtractDocumentTextOptions = {
   pdfPassword?: string;
 };
 
-/** Pages per background job on Render Starter (env override). Default 1 = reliable resume. */
-export const OCR_PAGES_PER_CHUNK = Math.min(
-  4,
-  Math.max(1, Number(process.env.OCR_PAGES_PER_CHUNK || 1))
-);
-
 /** Formats TaxDoc tries to read (Hilfsmittel — not every exotic scan). */
 export const SUPPORTED_UPLOAD_FORMATS_DE =
   'PDF (Text + Scan/OCR aller Seiten), JPG/JPEG, PNG, WEBP, DOCX. Altes .DOC: bitte als DOCX/PDF speichern.';
@@ -149,7 +161,7 @@ const IMAGE_MIME = new Set([
 ]);
 
 /**
- * OCR (tesseract.js WASM — no system tesseract package).
+ * OCR (tesseract.js WASM — no system tesseract / poppler packages).
  * Default ON so scanned Bescheide / Handy-Fotos work on beta.
  * Set OCR_ENABLED=false to disable (RAM).
  */
@@ -170,15 +182,6 @@ export function isPdfScanOcrEnabled(): boolean {
   if (flag === 'true' || flag === '1') return true;
   return isOcrEnabled();
 }
-
-const OCR_MAX_BYTES = Number(process.env.OCR_MAX_BYTES || 2.5 * 1024 * 1024);
-/**
- * Cap PDF size for scan OCR — aligned with upload limit by default so a
- * successfully uploaded PDF is not silently skipped for OCR.
- */
-const PDF_SCAN_OCR_MAX_PDF_BYTES = Number(
-  process.env.PDF_SCAN_OCR_MAX_PDF_BYTES || uploadLimits.maxFileSize
-);
 
 /** Supported tesseract packs we ship / expect on Render. */
 export const OCR_LANG_PACKS = [
@@ -217,23 +220,25 @@ const COUNTRY_OCR_LANG: Record<string, string> = {
 /**
  * Build tesseract lang string from UI language + document country.
  * Language ≠ tax country — never maps country to DE tax rules.
+ * RAM: at most OCR_MAX_LANGS (1–2) packs loaded at once.
  */
 export function resolveOcrLanguages(opts?: {
   language?: string;
   country?: string;
   ocrLanguages?: string;
 }): string {
+  const maxLangs = OCR_MAX_LANGS;
   if (opts?.ocrLanguages?.trim()) {
-    return opts.ocrLanguages
-      .split(/[+,\s]+/)
-      .map((s) => s.trim().toLowerCase())
-      .filter((s) =>
-        (OCR_LANG_PACKS as readonly string[]).includes(s)
-      )
-      .slice(0, 4)
-      .join('+') || 'deu+eng';
+    return (
+      opts.ocrLanguages
+        .split(/[+,\s]+/)
+        .map((s) => s.trim().toLowerCase())
+        .filter((s) => (OCR_LANG_PACKS as readonly string[]).includes(s))
+        .slice(0, maxLangs)
+        .join('+') || 'deu+eng'
+    );
   }
-  const langs = new Set<string>(['eng']);
+  const langs = new Set<string>();
   const ui = (opts?.language || '').trim().toLowerCase();
   if (ui.startsWith('de')) langs.add('deu');
   else if (ui.startsWith('fr')) langs.add('fra');
@@ -247,12 +252,13 @@ export function resolveOcrLanguages(opts?: {
   const cc = (opts?.country || '').trim().toUpperCase();
   const fromCountry = COUNTRY_OCR_LANG[cc];
   if (fromCountry) langs.add(fromCountry);
+  // Always allow eng as 2nd pack when room (latin fallback) — never 3+
+  if (langs.size < maxLangs) langs.add('eng');
 
-  // Prefer deu first when present (Bescheid umlauts)
   const ordered = ['deu', 'eng', 'fra', 'ita', 'spa', 'ron', 'nld'].filter((l) =>
     langs.has(l)
   );
-  return ordered.slice(0, 4).join('+') || 'deu+eng';
+  return ordered.slice(0, maxLangs).join('+') || 'deu+eng';
 }
 
 /** Zip-bomb guards for DOCX (central-directory declared sizes). */
@@ -393,9 +399,6 @@ function readZipEntry(buffer: Buffer, entry: ZipEntry): Buffer {
   throw new Error(`Unsupported ZIP compression ${entry.compression}`);
 }
 
-/** Raster scale (~DPI proxy). Lower = faster/less RAM. Default 1.0. */
-const PDF_SCAN_OCR_SCALE = Number(process.env.PDF_SCAN_OCR_SCALE || 1.0);
-
 type OcrRecognize = (buffer: Buffer) => Promise<string>;
 
 function letterCount(text: string): number {
@@ -452,14 +455,17 @@ async function withOcrWorker<T>(
       cachePath: process.env.TESS_CACHE_PATH || undefined,
     });
   } catch (err) {
-    // Fallback to deu+eng if requested packs missing on host
-    if (langList !== 'deu+eng') {
+    // Fallback: single pack then deu+eng (respect max 2 langs)
+    const fallback =
+      OCR_MAX_LANGS <= 1 ? 'deu' : langList === 'deu' ? 'eng' : 'deu+eng';
+    if (langList !== fallback) {
       console.warn(
-        '[extract-document-text] OCR langs unavailable, fallback deu+eng:',
+        '[extract-document-text] OCR langs unavailable, fallback:',
+        fallback,
         err
       );
       try {
-        worker = await createWorker('deu+eng', 1, {
+        worker = await createWorker(fallback, 1, {
           cachePath: process.env.TESS_CACHE_PATH || undefined,
         });
       } catch (err2) {
@@ -499,11 +505,16 @@ function finishOcrResult(
   truePageCount: number,
   ocrPageLimit: number,
   mode: DocumentIntelligenceMode,
-  note: ExtractionNote = 'ok'
+  note: ExtractionNote = 'ok',
+  opts?: { quickEarlyStop?: boolean }
 ): ExtractDocumentTextResult {
   const text = pages.map((p) => p.text).join('\n\n').trim();
   const pageCount = Math.max(truePageCount, 0);
   const truncatedByPages = pageCount > ocrPageLimit;
+  const isPartial =
+    opts?.quickEarlyStop === true ||
+    truncatedByPages ||
+    mode === 'quick_preview';
   const partial: OcrPartialState = {
     version: 1,
     stage: 'done',
@@ -524,6 +535,7 @@ function finishOcrResult(
       ocrPageLimit,
       truncatedByPages,
       complete: true,
+      isPartial: truncatedByPages || mode === 'quick_preview',
       mode,
       ocrPartial: { ...partial, pages: [], foundAmounts: false },
     };
@@ -538,6 +550,7 @@ function finishOcrResult(
     ocrPageLimit,
     truncatedByPages: truncatedByPages || pageCount > pages.length,
     complete: true,
+    isPartial,
     mode,
     ocrPartial: partial,
   };
@@ -559,6 +572,7 @@ function incompleteOcrResult(
     ocrPageLimit: compact.ocrPageLimit,
     truncatedByPages: true,
     complete: false,
+    isPartial: true,
     mode,
     ocrPartial: compact,
   };
@@ -683,8 +697,9 @@ async function tryPdfScanOcr(
   const chunkSizeRaw = options?.pagesPerChunk;
   const chunkSize =
     chunkSizeRaw != null && chunkSizeRaw > 0
-      ? Math.min(4, Math.max(1, Math.floor(chunkSizeRaw)))
+      ? Math.min(OCR_PAGES_PER_CHUNK, Math.max(1, Math.floor(chunkSizeRaw)))
       : 0;
+  let quickEarlyStop = false;
 
   try {
     // --- True page count BEFORE OCR (never OCR max as length) ---
@@ -725,7 +740,7 @@ async function tryPdfScanOcr(
       truePageCount > 0 &&
       jpegs.length === Math.min(truePageCount, ocrPageLimit);
 
-    let state: OcrPartialState =
+    const state: OcrPartialState =
       options?.resume && options.resume.stage !== 'done'
         ? {
             ...options.resume,
@@ -813,6 +828,7 @@ async function tryPdfScanOcr(
         state.pages.push({ page: idx + 1, text: trimmed });
         if (hasBescheidAmountLabels(trimmed)) state.foundAmounts = true;
         if (shouldEarlyStopQuick(mode, state.pages, state.foundAmounts)) {
+          quickEarlyStop = true;
           state.stage = 'done';
           break;
         }
@@ -909,6 +925,7 @@ async function tryPdfScanOcr(
           state.pages.push({ page: p.page, text: trimmed });
           if (hasBescheidAmountLabels(trimmed)) state.foundAmounts = true;
           if (shouldEarlyStopQuick(mode, state.pages, state.foundAmounts)) {
+            quickEarlyStop = true;
             state.stage = 'done';
             break;
           }
@@ -966,6 +983,7 @@ async function tryPdfScanOcr(
           state.pages.push({ page: p.page, text: trimmed });
           if (hasBescheidAmountLabels(trimmed)) state.foundAmounts = true;
           if (shouldEarlyStopQuick(mode, state.pages, state.foundAmounts)) {
+            quickEarlyStop = true;
             break;
           }
         }
@@ -999,7 +1017,8 @@ async function tryPdfScanOcr(
       state.pageCount,
       ocrPageLimit,
       mode,
-      state.pages.length ? 'ok' : 'pdf_no_text_or_scan'
+      state.pages.length ? 'ok' : 'pdf_no_text_or_scan',
+      { quickEarlyStop }
     );
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
@@ -1134,7 +1153,10 @@ async function mergeTextAndOcrPages(
       // Chunk OCR pages if requested
       const chunkSize =
         options?.pagesPerChunk != null && options.pagesPerChunk > 0
-          ? Math.min(4, Math.max(1, Math.floor(options.pagesPerChunk)))
+          ? Math.min(
+              OCR_PAGES_PER_CHUNK,
+              Math.max(1, Math.floor(options.pagesPerChunk))
+            )
           : needsOcr.length;
       const toProcess = needsOcr.slice(0, chunkSize);
       if (!toProcess.length) return;
@@ -1227,7 +1249,7 @@ export async function extractDocumentText(
   const mode = resolveMode(options, options?.resume);
 
   if (mime === 'application/pdf') {
-    // Password probe — never log/store password
+    // Password / corrupt probe — never log/store password
     if (!options?.pdfPassword) {
       const enc = await probePdfEncryption(buffer);
       if (enc === 'password') {
@@ -1236,8 +1258,12 @@ export async function extractDocumentText(
           method: 'none',
           note: 'pdf_password_protected',
           complete: true,
+          isPartial: false,
           mode,
         };
+      }
+      if (enc === 'error') {
+        // May still be a valid odd PDF — try extract; if that fails → corrupt
       }
     }
 
@@ -1256,7 +1282,16 @@ export async function extractDocumentText(
 
       // Page-by-page decision / merge
       const mixed = await mergeTextAndOcrPages(buffer, detailed, options);
-      if (mixed) return mixed;
+      if (mixed) {
+        return {
+          ...mixed,
+          isPartial:
+            mixed.isPartial ??
+            (mixed.complete === false ||
+              mixed.truncatedByPages === true ||
+              mode === 'quick_preview'),
+        };
+      }
 
       // Fully empty/weak → scan OCR (raster SoT)
       if (
@@ -1280,16 +1315,41 @@ export async function extractDocumentText(
         truncatedByPages: detailed.truncatedByPages,
         truncatedByChars: detailed.truncatedByChars,
         complete: true,
+        isPartial:
+          detailed.truncatedByPages === true || mode === 'quick_preview',
         mode,
       };
     } catch {
+      // Corrupt / unreadable PDF — safe fail (no password echo)
       let pageHint: number | undefined;
       try {
-        pageHint = await getPdfPageCount(buffer);
+        pageHint = await getPdfPageCount(
+          buffer,
+          pdfPassword || undefined
+        );
       } catch {
-        pageHint = undefined;
+        return {
+          text: '',
+          method: 'none',
+          note: 'pdf_corrupt',
+          complete: true,
+          isPartial: false,
+          mode,
+        };
       }
-      return tryPdfScanOcr(buffer, options, pageHint);
+      try {
+        return await tryPdfScanOcr(buffer, options, pageHint);
+      } catch {
+        return {
+          text: '',
+          method: 'none',
+          note: 'pdf_corrupt',
+          complete: true,
+          isPartial: false,
+          mode,
+          pageCount: pageHint,
+        };
+      }
     }
   }
 
@@ -1355,6 +1415,8 @@ export function extractionNoteSuggestion(
         return 'PDF zu groß für Scan-OCR auf diesem Server. Kleinere Datei, Text-PDF oder Handy-Foto nutzen.';
       case 'pdf_password_protected':
         return 'PDF ist passwortgeschützt. Bitte Passwort eingeben (wird nicht gespeichert) oder ungeschützte Kopie hochladen.';
+      case 'pdf_corrupt':
+        return 'PDF ist beschädigt oder unlesbar. Bitte erneut speichern/exportieren (Text-PDF oder Scan) und nochmals hochladen.';
       case 'ocr_disabled':
         return 'Bild-OCR ist deaktiviert (OCR_ENABLED=false). In Render OCR_ENABLED=true setzen oder Text-PDF/DOCX hochladen.';
       case 'ocr_failed':
@@ -1382,6 +1444,8 @@ export function extractionNoteSuggestion(
       return 'PDF too large for scan OCR on this host. Use a smaller file or text PDF.';
     case 'pdf_password_protected':
       return 'PDF is password-protected. Enter the password (not stored) or upload an unprotected copy.';
+    case 'pdf_corrupt':
+      return 'PDF is corrupt or unreadable. Re-export as text PDF or scan and upload again.';
     case 'ocr_disabled':
       return 'Image OCR is disabled (OCR_ENABLED). Enable it on Render or upload a text PDF/DOCX.';
     case 'ocr_failed':

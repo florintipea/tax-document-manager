@@ -22,11 +22,15 @@ ENV PORT=3000
 ENV HOSTNAME=0.0.0.0
 # Render Starter ~512MB — raise V8 heap (default ~256MB OOMs after multi-day growth).
 ENV NODE_OPTIONS=--max-old-space-size=384
-# Scan-PDF OCR uses tesseract.js (WASM in node_modules) — no apt tesseract package.
+# Scan-PDF OCR: tesseract.js WASM + pdf.js raster (no apt tesseract/poppler).
+# Lang packs (deu/eng/…) downloaded by tesseract.js at runtime — set TESS_CACHE_PATH
+# on a writable volume if cold-start lang fetches are slow. No system tessdata.
 # Default ON for beta Bescheid scans; override with OCR_ENABLED=false if RAM-tight.
 ENV OCR_ENABLED=true
 ENV PDF_SCAN_OCR_ENABLED=true
-ENV PDF_SCAN_OCR_MAX_PAGES=10
+ENV PDF_SCAN_OCR_MAX_PAGES=12
+ENV OCR_PAGES_PER_CHUNK=1
+ENV OCR_MAX_LANGS=2
 
 RUN addgroup --system --gid 1001 nodejs && adduser --system --uid 1001 nextjs
 RUN mkdir -p /var/data/uploads && chown -R nextjs:nodejs /var/data

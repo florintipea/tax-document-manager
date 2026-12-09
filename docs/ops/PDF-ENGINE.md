@@ -31,6 +31,17 @@ Hilfsmittel — Document Intelligence Kern.
 - Tesseract-Langs: `deu/eng/fra/ita/spa/ron/nld` via UI-Sprache + Doc-Land (Language ≠ Tax-Country).
 - Passwort-PDFs: erkennen + Hinweis; Passwort nie loggen/speichern.
 
+## Dependencies (Dockerfile / Render)
+
+| Need | Status |
+|------|--------|
+| System `tesseract` apt | **Nicht** installiert — `tesseract.js` WASM |
+| System `poppler` / pdftoppm | **Nicht** nötig — `pdf-parse` / pdf.js Screenshots |
+| Lang packs deu/eng/fra/ita/spa/ron/nld | Runtime-Download via tesseract.js; max **2** gleichzeitig (`OCR_MAX_LANGS`) |
+| `TESS_CACHE_PATH` | Empfohlen auf `/var/data/tess-cache` (Persistenz) |
+
+Fehlende Lang-Packs → Fallback `deu` / `deu+eng`, Note `pdf_scan_ocr_failed` wenn Worker startet nicht.
+
 ## Render Env
 
 ```
@@ -38,14 +49,17 @@ OCR_ENABLED=true
 PDF_SCAN_OCR_ENABLED=true
 PDF_SCAN_OCR_MAX_PAGES=12
 OCR_PAGES_PER_CHUNK=1
+OCR_MAX_LANGS=2
+OCR_MAX_PIXELS=4000000
+OCR_MAX_EDGE=2400
 PDF_SCAN_OCR_MAX_PDF_BYTES=   # optional; Default = Upload-Limit
-TESS_CACHE_PATH=              # optional WASM/lang cache
+TESS_CACHE_PATH=/var/data/tess-cache
 UPLOAD_MAX_MB=25
 ```
 
-## Security / Performance (Phase 5)
+## Security / RAM
 
-- PDF-Passwort: nur Request-Option, **nie** loggen/persistieren; UI-Hinweis `pdf_password_protected`.
-- Preprocess arbeitet auf **Kopien** (Original-Upload unverändert).
-- Chunked OCR (`OCR_PAGES_PER_CHUNK`) hält Render-Starter (~512 MB) stabil; `complete=false` bis Resume fertig.
-- Tesseract-Langpacks (`deu+eng+…`) müssen im Deploy/Cache erreichbar sein (`TESS_CACHE_PATH` empfohlen).
+- PDF-Passwort: nie loggen/persistieren; `pdf_password_protected` / `pdf_corrupt` safe fail.
+- Preprocess auf **Kopien**; Pixel-Downscale vor Tesseract.
+- Chunk = 1 Seite (max 2); Worker `terminate()` im `finally`.
+- Quick Preview → `isPartial: true`; Full → kein Early-Abort bei Beträgen.

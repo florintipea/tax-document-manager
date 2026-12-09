@@ -1,6 +1,18 @@
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { PDFParse } from 'pdf-parse';
+import {
+  PDF_HARD_PAGE_CAP,
+  PDF_SCAN_OCR_MAX_PAGES,
+  PDF_SCAN_OCR_SCALE,
+  resolveOcrProcessLimit,
+} from '@/lib/utils/pdf-ocr-limits';
+
+export {
+  PDF_SCAN_OCR_MAX_PAGES,
+  resolveOcrProcessLimit,
+};
+export const HARD_PAGE_CAP = PDF_HARD_PAGE_CAP;
 
 let workerConfigured = false;
 
@@ -11,23 +23,6 @@ let workerConfigured = false;
 const DEFAULT_MAX_PAGES = Number(process.env.PDF_EXTRACT_MAX_PAGES || 200);
 /** Hard cap on concatenated extract string. */
 const DEFAULT_MAX_CHARS = Number(process.env.PDF_EXTRACT_MAX_CHARS || 250_000);
-/** Absolute safety cap (Starter RAM). Never treat OCR process limits as pageCount. */
-export const HARD_PAGE_CAP = 200;
-
-/**
- * Max pages to OCR/process in one document pipeline (limit ≠ length).
- * A 30-page PDF still has pageCount=30; we process up to this many.
- */
-export const PDF_SCAN_OCR_MAX_PAGES = Math.min(
-  HARD_PAGE_CAP,
-  Math.max(1, Number(process.env.PDF_SCAN_OCR_MAX_PAGES || 12))
-);
-
-/** True page count capped only by hard safety — never by OCR max. */
-export function resolveOcrProcessLimit(truePageCount: number): number {
-  const n = Number.isFinite(truePageCount) ? Math.floor(truePageCount) : 0;
-  return Math.min(Math.max(0, n), PDF_SCAN_OCR_MAX_PAGES, HARD_PAGE_CAP);
-}
 
 function ensurePdfWorker() {
   if (workerConfigured) return;
@@ -240,7 +235,7 @@ export async function rasterizePdfPagesForOcr(
     Math.max(1, options.maxPages ?? PDF_SCAN_OCR_MAX_PAGES),
     HARD_PAGE_CAP
   );
-  const scale = options.scale ?? 1.0;
+  const scale = options.scale ?? PDF_SCAN_OCR_SCALE;
   const parser = new PDFParse({
     data: buffer,
     ...(options.password ? { password: options.password } : {}),

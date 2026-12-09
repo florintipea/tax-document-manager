@@ -10,11 +10,16 @@
  */
 
 import sharp from 'sharp';
+import {
+  OCR_MAX_EDGE,
+  OCR_MAX_PIXELS,
+} from '@/lib/utils/pdf-ocr-limits';
 
 export type OcrPreprocessMeta = {
   width?: number;
   height?: number;
   upscaled: boolean;
+  downscaled: boolean;
   usedSharp: boolean;
   mode: 'light' | 'noisy' | 'contrast' | 'passthrough';
   contrast?: number;
@@ -139,6 +144,31 @@ export async function preprocessImageForOcr(
       }
     }
 
+    // RAM-safe downscale: never feed huge rasters into tesseract
+    let downscaled = false;
+    const metaAfter = await pipeline.metadata();
+    const w = metaAfter.width || width;
+    const h = metaAfter.height || height;
+    const pixels = w * h;
+    if (
+      (pixels > OCR_MAX_PIXELS || Math.max(w, h) > OCR_MAX_EDGE) &&
+      w > 0 &&
+      h > 0
+    ) {
+      const edgeScale = OCR_MAX_EDGE / Math.max(w, h);
+      const pixScale = Math.sqrt(OCR_MAX_PIXELS / Math.max(1, pixels));
+      const scale = Math.min(1, edgeScale, pixScale);
+      if (scale < 0.98) {
+        pipeline = pipeline.resize({
+          width: Math.max(1, Math.round(w * scale)),
+          height: Math.max(1, Math.round(h * scale)),
+          kernel: 'lanczos3',
+          withoutEnlargement: true,
+        });
+        downscaled = true;
+      }
+    }
+
     pipeline = pipeline.grayscale();
 
     let mode: OcrPreprocessMeta['mode'] = 'light';
@@ -177,6 +207,7 @@ export async function preprocessImageForOcr(
         width,
         height,
         upscaled,
+        downscaled,
         usedSharp: true,
         mode,
         contrast: stats.contrast,
@@ -188,7 +219,12 @@ export async function preprocessImageForOcr(
     console.warn('[ocr-preprocess] sharp failed, using raw image:', error);
     return {
       buffer: input,
-      meta: { upscaled: false, usedSharp: false, mode: 'passthrough' },
+      meta: {
+        upscaled: false,
+        downscaled: false,
+        usedSharp: false,
+        mode: 'passthrough',
+      },
     };
   }
 }

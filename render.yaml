@@ -91,6 +91,12 @@ services:
       # 1 page per job — reliable resume on Starter; soft timeout never fails mid-OCR.
       - key: OCR_PAGES_PER_CHUNK
         value: "1"
+      - key: OCR_MAX_LANGS
+        value: "2"
+      - key: OCR_MAX_PIXELS
+        value: "4000000"
+      - key: OCR_MAX_EDGE
+        value: "2400"
       - key: ANALYSIS_CHUNK_TIMEOUT_MS
         value: "180000"
       - key: ANALYSIS_HARD_TIMEOUT_MS
