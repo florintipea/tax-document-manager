@@ -53,9 +53,12 @@ const CA_CATEGORIES: DefaultCategory[] = [
 ];
 
 export function getDefaultCategoriesForCountry(country: string): DefaultCategory[] {
-  if (country === 'DE') return DE_CATEGORIES;
-  if (country === 'CA') return CA_CATEGORIES;
-  return US_CATEGORIES;
+  const c = (country || '').trim().toUpperCase();
+  if (c === 'DE') return DE_CATEGORIES;
+  if (c === 'CA') return CA_CATEGORIES;
+  if (c === 'US') return US_CATEGORIES;
+  // No silent US fallback for UNRESOLVED / unsupported countries
+  return [];
 }
 
 export function getSuggestedLanguageForCountry(country: string): string {

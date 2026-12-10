@@ -51,6 +51,78 @@ describe('field-evidence', () => {
     expect(ev?.extractionMethod).toBe('hybrid');
   });
 
+  it('preserves real per-page extractionMethod on mixed PDF (1/3 text, 2/4 ocr)', () => {
+    const pages = [
+      { page: 1, text: 'Deckblatt Anschreiben 2024', method: 'pdf_text' as const },
+      {
+        page: 2,
+        text: 'Festsetzung Bruttoarbeitslohn 48.000,00 EUR',
+        method: 'ocr' as const,
+      },
+      {
+        page: 3,
+        text: 'Rechtsbehelfsbelehrung Datenschutzhinweis',
+        method: 'pdf_text' as const,
+      },
+      {
+        page: 4,
+        text: 'Vorauszahlungen 1.200,00 bereits getilgt',
+        method: 'ocr' as const,
+      },
+    ];
+    const amountEv = findEvidenceInText(
+      pages.map((p) => p.text).join('\n\n'),
+      48000,
+      'bescheid.pdf',
+      pages,
+      'hybrid'
+    );
+    expect(amountEv?.page).toBe(2);
+    expect(amountEv?.extractionMethod).toBe('ocr');
+    expect(amountEv?.pageNumber).toBe(2);
+
+    const vzEv = findEvidenceInText(
+      pages.map((p) => p.text).join('\n\n'),
+      1200,
+      'bescheid.pdf',
+      pages,
+      'hybrid'
+    );
+    expect(vzEv?.page).toBe(4);
+    expect(vzEv?.extractionMethod).toBe('ocr');
+
+    const yearEv = findEvidenceInText(
+      pages.map((p) => p.text).join('\n\n'),
+      2024,
+      'bescheid.pdf',
+      pages,
+      'hybrid'
+    );
+    expect(yearEv?.page).toBe(1);
+    expect(yearEv?.extractionMethod).toBe('pdf_text');
+
+    // Re-analysis with same pages must preserve methods (no fake page numbers)
+    const payload = buildExtractionFields({
+      fileName: 'bescheid.pdf',
+      pages,
+      extractionMethod: 'hybrid',
+      year: 2024,
+      taxAmount: 48000,
+      isTaxRelevant: true,
+      overallConfidence: 0.8,
+      bescheidAmounts: [{ key: 'vorauszahlungen', value: 1200 }],
+    });
+    const yearField = payload.fields.find((f) => f.key === 'year');
+    const amountField = payload.fields.find((f) => f.key === 'taxAmount');
+    const vzField = payload.fields.find((f) => f.key === 'vorauszahlungen');
+    expect(yearField?.evidence?.extractionMethod).toBe('pdf_text');
+    expect(amountField?.evidence?.extractionMethod).toBe('ocr');
+    expect(vzField?.evidence?.extractionMethod).toBe('ocr');
+    expect(yearField?.evidence?.page).toBe(1);
+    expect(amountField?.evidence?.page).toBe(2);
+    expect(vzField?.evidence?.page).toBe(4);
+  });
+
   it('falls back to filename when no text — page stays null (no fake ref)', () => {
     const ev = findEvidenceInText('', 2024, 'Lohn_2024.pdf');
     expect(ev?.source).toBe('filename');

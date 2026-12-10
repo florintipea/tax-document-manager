@@ -4,6 +4,7 @@ import {
   canApplyOptimizationRules,
   getCountryRuleEntry,
   INTENTIONAL_DE_DEFAULTS_DOC,
+  INTENTIONAL_UI_COUNTRY_DEFAULTS_DOC,
   listRegisteredCountries,
   normalizeCountryCode,
   requireExplicitCountry,
@@ -83,5 +84,9 @@ describe('CountryRuleRegistry foundation', () => {
     expect(missing.country).toBe('UNSUPPORTED');
     expect(unknown.entries).toEqual([]);
     expect(INTENTIONAL_DE_DEFAULTS_DOC.length).toBeGreaterThan(0);
+    expect(INTENTIONAL_UI_COUNTRY_DEFAULTS_DOC.length).toBeGreaterThan(
+      INTENTIONAL_DE_DEFAULTS_DOC.length
+    );
   });
 });
+

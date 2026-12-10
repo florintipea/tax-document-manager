@@ -10,6 +10,10 @@ import {
   parseExtractionFromStored,
 } from "@/lib/documents/field-evidence";
 import { revealExtractedData } from "@/lib/documents/extracted-data-store";
+import {
+  protectFieldCorrectionRecord,
+  revealFieldCorrectionRecord,
+} from "@/lib/documents/field-correction-crypto";
 import { z } from "zod";
 
 export async function DELETE(
@@ -125,14 +129,19 @@ export async function GET(
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
-    const { extractedData, fieldCorrections, ...rest } = document;
+    const { extractedData, fieldCorrections: rawCorrections, ...rest } =
+      document;
+    // Authorized owner read — decrypt correction values at rest
+    const fieldCorrections = rawCorrections.map((c) =>
+      revealFieldCorrectionRecord(c)
+    );
     let extraction = parseExtractionFromStored(extractedData);
     if (extraction && fieldCorrections.length) {
       extraction = mergeFieldCorrections(
         extraction,
         fieldCorrections.map((c) => ({
           fieldKey: c.fieldKey,
-          correctedValue: c.correctedValue,
+          correctedValue: c.correctedValue ?? "",
           createdAt: c.createdAt.toISOString(),
         }))
       );
@@ -274,19 +283,26 @@ export async function PATCH(
               ? String(document.isTaxRelevant)
               : document.category?.name || "");
 
-    const correction = await db.documentFieldCorrection.create({
+    const sealed = protectFieldCorrectionRecord({
+      previousValue: previousValue || null,
+      correctedValue: data.correctedValue,
+      note: data.note || null,
+    });
+
+    const correctionRaw = await db.documentFieldCorrection.create({
       data: {
         documentId: document.id,
         userId,
         fieldKey: data.fieldKey,
-        previousValue: previousValue || null,
-        correctedValue: data.correctedValue,
+        previousValue: sealed.previousValue,
+        correctedValue: sealed.correctedValue || data.correctedValue,
         previousConfidence: data.previousConfidence ?? null,
         // Explicit opt-in only — never treat corrections as automatic ground truth
         useAsGroundTruth: data.useAsGroundTruth === true,
-        note: data.note || null,
+        note: sealed.note,
       },
     });
+    const correction = revealFieldCorrectionRecord(correctionRaw);
 
     if (data.applyToDocument) {
       const updateData: {

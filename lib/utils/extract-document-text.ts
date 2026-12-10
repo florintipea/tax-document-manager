@@ -825,7 +825,7 @@ async function tryPdfScanOcr(
           continue;
         }
 
-        state.pages.push({ page: idx + 1, text: trimmed });
+        state.pages.push({ page: idx + 1, text: trimmed, method: 'ocr' });
         if (hasBescheidAmountLabels(trimmed)) state.foundAmounts = true;
         if (shouldEarlyStopQuick(mode, state.pages, state.foundAmounts)) {
           quickEarlyStop = true;
@@ -922,7 +922,7 @@ async function tryPdfScanOcr(
             continue;
           }
 
-          state.pages.push({ page: p.page, text: trimmed });
+          state.pages.push({ page: p.page, text: trimmed, method: 'ocr' });
           if (hasBescheidAmountLabels(trimmed)) state.foundAmounts = true;
           if (shouldEarlyStopQuick(mode, state.pages, state.foundAmounts)) {
             quickEarlyStop = true;
@@ -980,7 +980,7 @@ async function tryPdfScanOcr(
           ) {
             continue;
           }
-          state.pages.push({ page: p.page, text: trimmed });
+          state.pages.push({ page: p.page, text: trimmed, method: 'ocr' });
           if (hasBescheidAmountLabels(trimmed)) state.foundAmounts = true;
           if (shouldEarlyStopQuick(mode, state.pages, state.foundAmounts)) {
             quickEarlyStop = true;
@@ -1081,7 +1081,7 @@ async function mergeTextAndOcrPages(
     const pages: PdfPageText[] = [];
     for (let page = 1; page <= Math.min(truePageCount, ocrPageLimit); page++) {
       const text = byPage.get(page);
-      if (text) pages.push({ page, text });
+      if (text) pages.push({ page, text, method: 'pdf_text' });
     }
     // Include any good pages beyond limit for evidence (text-only, no OCR cost)
     for (const p of detailed.pages) {
@@ -1089,6 +1089,7 @@ async function mergeTextAndOcrPages(
         pages.push({
           page: p.page,
           text: normalizeOcrBescheidText(p.text),
+          method: 'pdf_text',
         });
       }
     }
@@ -1117,7 +1118,7 @@ async function mergeTextAndOcrPages(
   // Mixed: OCR only weak/empty pages (raster SoT)
   if (!isPdfScanOcrEnabled()) {
     const pages: PdfPageText[] = [...byPage.entries()]
-      .map(([page, text]) => ({ page, text }))
+      .map(([page, text]) => ({ page, text, method: 'pdf_text' as const }))
       .sort((a, b) => a.page - b.page);
     const text = pages.map((p) => p.text).join('\n\n').trim();
     return {
@@ -1182,8 +1183,13 @@ async function mergeTextAndOcrPages(
       }
     }, langs);
 
+    const ocrSet = new Set(needsOcr);
     const pages: PdfPageText[] = [...byPage.entries()]
-      .map(([page, text]) => ({ page, text }))
+      .map(([page, text]) => ({
+        page,
+        text,
+        method: (ocrSet.has(page) ? 'ocr' : 'pdf_text') as 'ocr' | 'pdf_text',
+      }))
       .sort((a, b) => a.page - b.page);
     const text = pages.map((p) => p.text).join('\n\n').trim();
     const stillMissing = needsOcr.filter((n) => !byPage.has(n));
@@ -1208,9 +1214,7 @@ async function mergeTextAndOcrPages(
 
     return {
       text,
-      method: pages.some((p) => needsOcr.includes(p.page))
-        ? 'pdf_scan_ocr'
-        : 'pdf',
+      method: pages.some((p) => p.method === 'ocr') ? 'pdf_scan_ocr' : 'pdf',
       note: text ? 'ok' : 'pdf_no_text_or_scan',
       pages,
       pageCount: truePageCount,
@@ -1223,7 +1227,7 @@ async function mergeTextAndOcrPages(
   } catch {
     // Degrade to text-only pages we already have
     const pages: PdfPageText[] = [...byPage.entries()]
-      .map(([page, text]) => ({ page, text }))
+      .map(([page, text]) => ({ page, text, method: 'pdf_text' as const }))
       .sort((a, b) => a.page - b.page);
     const text = pages.map((p) => p.text).join('\n\n').trim();
     return {

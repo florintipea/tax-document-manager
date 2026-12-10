@@ -57,9 +57,13 @@ interface AnalyzeOptions {
   language?: string;
   /** When set, may use the user's own AI keys (BYO). Guest/omit → rules only. */
   userId?: string;
-  /** Real PDF pages (1-based) — never soft-split text indices */
-  pages?: Array<{ page: number; text: string }> | null;
-  /** How text was obtained: pdf_text | ocr | hybrid */
+  /** Real PDF pages (1-based) — never soft-split text indices; optional per-page method */
+  pages?: Array<{
+    page: number;
+    text: string;
+    method?: 'pdf_text' | 'ocr' | 'hybrid' | null;
+  }> | null;
+  /** Document-level method: pdf_text | ocr | hybrid (per-page method wins when set) */
   extractionMethod?: 'pdf_text' | 'ocr' | 'hybrid';
   /** OCR quality estimate 0–1 when OCR contributed */
   ocrQuality?: number | null;
@@ -72,7 +76,9 @@ export class DocumentAnalyzer {
     mimeType?: string,
     options: AnalyzeOptions = {}
   ): Promise<DocumentAnalysis> {
-    const country = options.country || 'US';
+    // No silent US/DE default — unresolved country stays explicit
+    const country =
+      (options.country || '').trim().toUpperCase() || 'UNRESOLVED';
 
     try {
       const userId = options.userId?.trim();
@@ -88,7 +94,9 @@ export class DocumentAnalyzer {
       const categoryHint =
         country === 'DE'
           ? `Use exactly one of these German categories: ${deBelegCategoryHint()}`
-          : 'Use categories such as W-2 Forms, 1099 Forms, Receipts, Invoices, Bank Statements, Pay Stubs, Other';
+          : country === 'US'
+            ? 'Use categories such as W-2 Forms, 1099 Forms, Receipts, Invoices, Bank Statements, Pay Stubs, Other'
+            : 'Use a short neutral category label; country is unresolved/unsupported — do not assume US or DE tax rules';
 
       // Classification: sample start + end so multi-page Bescheid totals aren't lost.
       const raw = fileContent || '';
@@ -329,7 +337,8 @@ ${untrustedBlock}`;
       fileName,
       extractedText: fileContent,
       pages: options.pages,
-      extractionMethod: options.extractionMethod || 'pdf_text',
+      // Document-level fallback only; per-page method on EvidencePage wins
+      extractionMethod: options.extractionMethod || undefined,
       ocrQuality: options.ocrQuality ?? null,
       modelConfidence: analysis.confidence,
       year: analysis.yearNeedsReview ? null : analysis.year,
@@ -373,7 +382,7 @@ ${untrustedBlock}`;
         extraction,
         extractionStatus: extraction.status,
         sortMethod: analysis.sortMethod,
-        extractionMethod: options.extractionMethod || 'pdf_text',
+        extractionMethod: options.extractionMethod || null,
         yearNeedsReview: analysis.yearNeedsReview === true,
         ...(bescheidAmountFields?.length
           ? {
@@ -442,27 +451,54 @@ ${untrustedBlock}`;
       );
     }
 
-    const category = this.inferCategoryUs(fileName, fileContent);
-    const searchText = `${fileName} ${fileContent || ''}`.toLowerCase();
-    const isTaxRelevant = this.isTaxRelevantTextUs(searchText);
+    if (country === 'US') {
+      const category = this.inferCategoryUs(fileName, fileContent);
+      const searchText = `${fileName} ${fileContent || ''}`.toLowerCase();
+      const isTaxRelevant = this.isTaxRelevantTextUs(searchText);
+      const hasText = Boolean(fileContent?.trim());
+      const yearInfo = extractYearReliable(fileName, fileContent);
+
+      const base: DocumentAnalysis = {
+        isTaxRelevant,
+        category,
+        taxCategory: this.inferTaxCategoryUs(category),
+        year: provisionalYearForStorage(yearInfo),
+        yearNeedsReview: yearInfo.needsReview,
+        confidence: hasText ? 0.75 : 0.45,
+        suggestions: [
+          ...(!hasText
+            ? [
+                'No text extracted (scan/photo/empty). Filename-only — please review.',
+              ]
+            : []),
+          ...(yearInfo.needsReview
+            ? [
+                'Tax year unknown — please review (no silent current-year assumption).',
+              ]
+            : []),
+          ...(isTaxRelevant ? ['Review this document for tax filing'] : []),
+        ],
+        sortMethod: 'rules',
+      };
+      return this.withExtraction(base, fileName, fileContent, undefined, options);
+    }
+
+    // UNRESOLVED / unsupported / other — no US or DE silent catalog
     const hasText = Boolean(fileContent?.trim());
     const yearInfo = extractYearReliable(fileName, fileContent);
-
     const base: DocumentAnalysis = {
-      isTaxRelevant,
-      category,
-      taxCategory: this.inferTaxCategoryUs(category),
+      isTaxRelevant: false,
+      category: 'Other',
       year: provisionalYearForStorage(yearInfo),
-      yearNeedsReview: yearInfo.needsReview,
-      confidence: hasText ? 0.75 : 0.45,
+      yearNeedsReview: true,
+      confidence: hasText ? 0.45 : 0.3,
       suggestions: [
+        country === 'UNRESOLVED'
+          ? 'Country unresolved — set country in settings before relying on tax classification.'
+          : `Country ${country} has no dedicated analyzer rules — please review manually.`,
         ...(!hasText
           ? ['No text extracted (scan/photo/empty). Filename-only — please review.']
           : []),
-        ...(yearInfo.needsReview
-          ? ['Tax year unknown — please review (no silent current-year assumption).']
-          : []),
-        ...(isTaxRelevant ? ['Review this document for tax filing'] : []),
       ],
       sortMethod: 'rules',
     };

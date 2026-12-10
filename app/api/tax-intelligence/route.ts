@@ -49,6 +49,7 @@ const simulateSchema = z.object({
 /**
  * GET /api/tax-intelligence — consent status + gated Tax Intelligence payload
  * POST /api/tax-intelligence { action: 'simulate', ... } — scenario simulator
+ * RUN 2.2: two-stage user retrieval — no calculatorDraft/kids/religion before consent.
  */
 export async function GET(request: NextRequest) {
   try {
@@ -65,34 +66,21 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Invalid year' }, { status: 400 });
     }
 
-    const user = await db.user.findUnique({
+    // Stage 1: consent + country only (no umbrella personal tax profile load)
+    const consentUser = await db.user.findUnique({
       where: { id: userId },
       select: {
         country: true,
-        calculatorDraft: true,
-        steuerklasse: true,
-        deFilingMode: true,
-        spouseIncome: true,
-        numberOfChildren: true,
-        religion: true,
-        partnerReligion: true,
-        hasEmploymentIncome: true,
-        hasSelfEmployment: true,
-        hasCapitalIncome: true,
-        hasRentalIncome: true,
-        isCrossBorder: true,
-        vorname: true,
-        nachname: true,
         profileFieldMeta: true,
       },
     });
 
-    if (!user) {
+    if (!consentUser) {
       return NextResponse.json({ error: 'User not found' }, { status: 404 });
     }
 
-    const consent = parseIntelligenceConsent(user.profileFieldMeta);
-    // Purpose-specific checks BEFORE any document / cockpit data access.
+    const consent = parseIntelligenceConsent(consentUser.profileFieldMeta);
+    // Purpose-specific checks BEFORE any personal / document / cockpit data access.
     // Do NOT use umbrella hasTaxIntelligenceConsent to load everything.
     const canOptimizer = hasPurposeConsent(consent, 'tax_optimization');
     const canLearn = hasPurposeConsent(consent, 'learning_center');
@@ -101,9 +89,9 @@ export async function GET(request: NextRequest) {
     const anyPersonalTi =
       canOptimizer || canLearn || canSim || canProfile;
     const masterOn = hasTaxIntelligenceConsent(consent);
-    const meta = parseProfileFieldMeta(user.profileFieldMeta);
+    const meta = parseProfileFieldMeta(consentUser.profileFieldMeta);
     const pendingKeys = listPendingReviewKeys(meta);
-    const countryResolved = resolveCountryNoFallback(user.country);
+    const countryResolved = resolveCountryNoFallback(consentUser.country);
 
     const legal = {
       bannerDe: TAX_INTELLIGENCE_BANNER_DE,
@@ -163,6 +151,31 @@ export async function GET(request: NextRequest) {
       });
     }
 
+    // Stage 2: personal fields ONLY after at least one purpose consent
+    const needsPersonalProfile =
+      canOptimizer || canProfile || canSim;
+    const user = needsPersonalProfile
+      ? await db.user.findUnique({
+          where: { id: userId },
+          select: {
+            calculatorDraft: true,
+            steuerklasse: true,
+            deFilingMode: true,
+            spouseIncome: true,
+            numberOfChildren: true,
+            religion: true,
+            partnerReligion: true,
+            hasEmploymentIncome: true,
+            hasSelfEmployment: true,
+            hasCapitalIncome: true,
+            hasRentalIncome: true,
+            isCrossBorder: true,
+            vorname: true,
+            nachname: true,
+          },
+        })
+      : null;
+
     // Load documents / cockpit ONLY when a purpose that needs them is granted
     const needsDocs = canOptimizer || canProfile;
     let documents: Array<{
@@ -178,7 +191,7 @@ export async function GET(request: NextRequest) {
     let cockpit: ReturnType<typeof buildLiveTaxCockpit> | null = null;
     let buckets = emptyBucketTotals();
 
-    if (needsDocs) {
+    if (needsDocs && user) {
       documents = await db.document.findMany({
         where: { userId, year },
         select: {
@@ -238,64 +251,67 @@ export async function GET(request: NextRequest) {
       };
     }
 
-    const optimization = canOptimizer
-      ? runOptimizationEngine({
-          profile: {
-            country: countryResolved.code,
-            hasEmploymentIncome: user.hasEmploymentIncome,
-            hasSelfEmployment: user.hasSelfEmployment,
-            hasCapitalIncome: user.hasCapitalIncome,
-            hasRentalIncome: user.hasRentalIncome,
-            isCrossBorder: user.isCrossBorder,
-            numberOfChildren: user.numberOfChildren,
-            deFilingMode: user.deFilingMode,
-            steuerklasse: user.steuerklasse,
-            religion: user.religion,
-            partnerReligion: user.partnerReligion,
-            incomeMissing: cockpit?.financeStory.totalIncome == null,
-          },
-          buckets,
-          totalIncome: cockpit?.financeStory.totalIncome ?? null,
-          confirmedDocCount: documents.filter(
-            (d) => d.taxRelevantStatus === 'relevant'
-          ).length,
-          unclearDocCount: documents.filter(
-            (d) => d.taxRelevantStatus === 'unclear'
-          ).length,
-          year,
-        })
-      : null;
+    const optimization =
+      canOptimizer && user
+        ? runOptimizationEngine({
+            profile: {
+              country: countryResolved.code,
+              hasEmploymentIncome: user.hasEmploymentIncome,
+              hasSelfEmployment: user.hasSelfEmployment,
+              hasCapitalIncome: user.hasCapitalIncome,
+              hasRentalIncome: user.hasRentalIncome,
+              isCrossBorder: user.isCrossBorder,
+              numberOfChildren: user.numberOfChildren,
+              deFilingMode: user.deFilingMode,
+              steuerklasse: user.steuerklasse,
+              religion: user.religion,
+              partnerReligion: user.partnerReligion,
+              incomeMissing: cockpit?.financeStory.totalIncome == null,
+            },
+            buckets,
+            totalIncome: cockpit?.financeStory.totalIncome ?? null,
+            confirmedDocCount: documents.filter(
+              (d) => d.taxRelevantStatus === 'relevant'
+            ).length,
+            unclearDocCount: documents.filter(
+              (d) => d.taxRelevantStatus === 'unclear'
+            ).length,
+            year,
+          })
+        : null;
 
     const learning = canLearn
       ? { disclaimerDe: LEARNING_DISCLAIMER_DE, cards: listLearningCards() }
       : null;
 
-    const baseCalc = canSim
-      ? buildBaseInputFromDraft({
-          country: countryResolved.code || user.country,
-          year,
-          calculatorDraft: user.calculatorDraft,
-          steuerklasse: user.steuerklasse,
-          deFilingMode: user.deFilingMode,
-          spouseIncome: user.spouseIncome,
-        })
-      : null;
+    const baseCalc =
+      canSim && user
+        ? buildBaseInputFromDraft({
+            country: countryResolved.code || consentUser.country,
+            year,
+            calculatorDraft: user.calculatorDraft,
+            steuerklasse: user.steuerklasse,
+            deFilingMode: user.deFilingMode,
+            spouseIncome: user.spouseIncome,
+          })
+        : null;
 
     return NextResponse.json({
       ...base,
-      profileSummary: canProfile
-        ? {
-            name:
-              [user.vorname, user.nachname].filter(Boolean).join(' ') || null,
-            steuerklasse: user.steuerklasse,
-            deFilingMode: user.deFilingMode,
-            numberOfChildren: user.numberOfChildren,
-            hasEmploymentIncome: user.hasEmploymentIncome,
-            hasRentalIncome: user.hasRentalIncome,
-            isCrossBorder: user.isCrossBorder,
-            pendingReviewCount: pendingKeys.length,
-          }
-        : null,
+      profileSummary:
+        canProfile && user
+          ? {
+              name:
+                [user.vorname, user.nachname].filter(Boolean).join(' ') || null,
+              steuerklasse: user.steuerklasse,
+              deFilingMode: user.deFilingMode,
+              numberOfChildren: user.numberOfChildren,
+              hasEmploymentIncome: user.hasEmploymentIncome,
+              hasRentalIncome: user.hasRentalIncome,
+              isCrossBorder: user.isCrossBorder,
+              pendingReviewCount: pendingKeys.length,
+            }
+          : null,
       optimization,
       learning,
       simulator:
@@ -334,22 +350,16 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Invalid request' }, { status: 400 });
     }
 
-    const user = await db.user.findUnique({
+    // Stage 1: consent only
+    const consentUser = await db.user.findUnique({
       where: { id: userId },
-      select: {
-        calculatorDraft: true,
-        steuerklasse: true,
-        deFilingMode: true,
-        spouseIncome: true,
-        country: true,
-        profileFieldMeta: true,
-      },
+      select: { profileFieldMeta: true },
     });
-    if (!user) {
+    if (!consentUser) {
       return NextResponse.json({ error: 'User not found' }, { status: 404 });
     }
 
-    const consent = parseIntelligenceConsent(user.profileFieldMeta);
+    const consent = parseIntelligenceConsent(consentUser.profileFieldMeta);
     if (!hasPurposeConsent(consent, 'scenario_simulator')) {
       return NextResponse.json(
         {
@@ -360,9 +370,25 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Stage 2: personal draft fields only after simulator consent
+    const user = await db.user.findUnique({
+      where: { id: userId },
+      select: {
+        calculatorDraft: true,
+        steuerklasse: true,
+        deFilingMode: true,
+        spouseIncome: true,
+        country: true,
+      },
+    });
+    if (!user) {
+      return NextResponse.json({ error: 'User not found' }, { status: 404 });
+    }
+
     const year = parsed.data.year ?? new Date().getFullYear();
+    const countryResolved = resolveCountryNoFallback(user.country);
     const base = buildBaseInputFromDraft({
-      country: user.country,
+      country: countryResolved.code || user.country,
       year,
       calculatorDraft: user.calculatorDraft,
       steuerklasse: user.steuerklasse,

@@ -21,6 +21,10 @@ import {
   ocrPartialMessageDe,
   readOcrPartial,
 } from '@/lib/documents/ocr-partial';
+import {
+  patchExtractedDataMeta,
+  revealExtractedData,
+} from '@/lib/documents/extracted-data-store';
 
 export const maxDuration = 60;
 
@@ -121,19 +125,9 @@ export async function GET(
           processing?.startedAt
         );
         status = 'failed';
-        extractedData = JSON.stringify({
-          ...(typeof extractedData === 'string'
-            ? (() => {
-                try {
-                  return JSON.parse(extractedData);
-                } catch {
-                  return {};
-                }
-              })()
-            : extractedData && typeof extractedData === 'object'
-              ? extractedData
-              : {}),
+        extractedData = patchExtractedDataMeta(extractedData, {
           processing,
+          extractionStatus: 'failed',
         });
         rest = { ...rest, extractionStatus: 'failed' };
       } else if (
@@ -163,14 +157,12 @@ export async function GET(
 
     let extractionNoteDe: string | null = null;
     try {
-      const parsed =
-        typeof extractedData === 'string'
-          ? JSON.parse(extractedData || '{}')
-          : extractedData;
-      if (typeof parsed?.extractionNoteDe === 'string') {
+      const parsed = revealExtractedData(extractedData);
+      const nested = parsed.extractedData as Record<string, unknown> | undefined;
+      if (typeof parsed.extractionNoteDe === 'string') {
         extractionNoteDe = parsed.extractionNoteDe;
-      } else if (typeof parsed?.extractedData?.extractionNoteDe === 'string') {
-        extractionNoteDe = parsed.extractedData.extractionNoteDe;
+      } else if (typeof nested?.extractionNoteDe === 'string') {
+        extractionNoteDe = nested.extractionNoteDe;
       } else if (
         typeof bescheidImportPreview === 'object' &&
         bescheidImportPreview &&
@@ -254,21 +246,9 @@ export async function POST(
     }
 
     const startedAt = new Date().toISOString();
-    let root: Record<string, unknown> = {};
-    try {
-      const parsed =
-        typeof document.extractedData === 'string'
-          ? JSON.parse(document.extractedData || '{}')
-          : document.extractedData;
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        root = parsed as Record<string, unknown>;
-      }
-    } catch {
-      root = {};
-    }
 
     // Resume from last OCR page when partial text exists (do not wipe progress)
-    const existingPartial = readOcrPartial(root);
+    const existingPartial = readOcrPartial(document.extractedData);
     const canResume =
       existingPartial &&
       existingPartial.stage !== 'done' &&
@@ -287,21 +267,16 @@ export async function POST(
       pagesTotal: canResume ? existingPartial!.pageCount : undefined,
     };
 
-    // Fresh start only when no useful partial — clear cursor
-    if (!canResume && root.ocrPartial) {
-      delete root.ocrPartial;
-    }
-
     await db.document.update({
       where: { id: document.id },
       data: {
         extractionStatus: 'processing',
-        extractedData: JSON.stringify({
-          ...root,
+        extractedData: patchExtractedDataMeta(document.extractedData, {
+          processing,
+          extractionStatus: 'processing',
           ...(canResume && existingPartial
             ? { ocrPartial: existingPartial }
-            : {}),
-          processing,
+            : { ocrPartial: undefined }),
         }),
         tags: JSON.stringify([
           canResume && existingPartial

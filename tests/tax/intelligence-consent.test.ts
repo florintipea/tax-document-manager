@@ -114,4 +114,22 @@ describe('intelligence consent', () => {
     expect(hasTaxIntelligenceConsent(c)).toBe(true);
     expect(documentIntelligenceRequiresConsent()).toBe(false);
   });
+
+  it('revoke is immediate — withdrawn purposes fail hasPurposeConsent', () => {
+    const on = mergeIntelligenceConsentIntoMeta(null, {
+      purposes: {
+        personal_tax_profile: true,
+        tax_optimization: true,
+        scenario_simulator: true,
+      },
+    });
+    expect(hasPurposeConsent(parseIntelligenceConsent(on), 'personal_tax_profile')).toBe(
+      true
+    );
+    const off = withdrawAllIntelligenceConsent(on);
+    const c = parseIntelligenceConsent(off);
+    expect(hasPurposeConsent(c, 'personal_tax_profile')).toBe(false);
+    expect(hasPurposeConsent(c, 'tax_optimization')).toBe(false);
+    expect(hasPurposeConsent(c, 'scenario_simulator')).toBe(false);
+  });
 });

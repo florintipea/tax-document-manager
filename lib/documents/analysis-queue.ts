@@ -17,6 +17,8 @@ import {
   matchDeductibleBucket,
   type DeductibleBucketId,
 } from '@/lib/tax/deductible-catalog';
+import { patchExtractedDataMeta } from '@/lib/documents/extracted-data-store';
+import { resolveCountryNoFallback } from '@/lib/tax/country-rule-registry';
 
 /**
  * Absolute ceiling for a document that is NOT making page progress.
@@ -54,25 +56,12 @@ export function isAnalysisInFlight(documentId: string): boolean {
 export const ANALYSIS_TIMEOUT_ERROR_DE =
   'Zeitüberschreitung: Texterkennung/Analyse hat zu lange gedauert (mehrseitiger Scan). Bitte „Erneut analysieren“ tippen — die Datei ist gespeichert.';
 
-function parseRoot(raw: unknown): Record<string, unknown> {
-  if (!raw) return {};
-  try {
-    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {};
-  } catch {
-    return {};
-  }
-}
-
 export async function markAnalysisFailed(
   documentId: string,
   existingRaw: unknown,
   errorDe: string,
   startedAt?: string
 ): Promise<UploadProcessingState> {
-  const root = parseRoot(existingRaw);
   const prev = readProcessingState(existingRaw);
   const processing: UploadProcessingState = {
     phase: 'failed',
@@ -87,7 +76,10 @@ export async function markAnalysisFailed(
     where: { id: documentId },
     data: {
       extractionStatus: 'failed',
-      extractedData: JSON.stringify({ ...root, processing }),
+      extractedData: patchExtractedDataMeta(existingRaw, {
+        processing,
+        extractionStatus: 'failed',
+      }),
       tags: JSON.stringify([errorDe]),
     },
   });
@@ -209,7 +201,8 @@ export async function buildProcessOptionsForUser(
       spouseIncome: true,
     },
   });
-  const country = user?.country || 'US';
+  const countryResolved = resolveCountryNoFallback(user?.country);
+  const country = countryResolved.code || 'UNRESOLVED';
   const language = user?.language || 'en';
 
   let profileIncome: number | null = null;
@@ -337,21 +330,21 @@ export async function runDocumentAnalysisJob(
             proc?.pagesDone != null && proc?.pagesTotal != null
               ? `OCR dauert länger — Seite ${proc.pagesDone} von ${proc.pagesTotal} (wird fortgesetzt)…`
               : 'OCR dauert länger als erwartet — Job bleibt aktiv und wird fortgesetzt…';
-          const root = parseRoot(doc.extractedData);
+          const processing: UploadProcessingState = {
+            phase: proc?.phase || 'ocr',
+            messageDe: msg,
+            pagesDone: proc?.pagesDone,
+            pagesTotal: proc?.pagesTotal,
+            startedAt: proc?.startedAt || new Date().toISOString(),
+            heartbeatAt: new Date().toISOString(),
+          };
           await db.document.update({
             where: { id: documentId },
             data: {
               extractionStatus: 'processing',
-              extractedData: JSON.stringify({
-                ...root,
-                processing: {
-                  phase: proc?.phase || 'ocr',
-                  messageDe: msg,
-                  pagesDone: proc?.pagesDone,
-                  pagesTotal: proc?.pagesTotal,
-                  startedAt: proc?.startedAt || new Date().toISOString(),
-                  heartbeatAt: new Date().toISOString(),
-                } satisfies UploadProcessingState,
+              extractedData: patchExtractedDataMeta(doc.extractedData, {
+                processing,
+                extractionStatus: 'processing',
               }),
               tags: JSON.stringify([msg]),
             },

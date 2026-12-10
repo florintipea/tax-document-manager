@@ -453,6 +453,12 @@ export function patchExtractedDataMeta(
     if ('pagesProcessed' in patch) {
       meta.pagesProcessed = patch.pagesProcessed as number | null;
     }
+    if ('extractionStatus' in patch) {
+      meta.extractionStatus = patch.extractionStatus as string | null;
+    }
+    if ('extractionMethod' in patch) {
+      meta.extractionMethod = patch.extractionMethod as string | null;
+    }
     // Clear cursor without pages
     if ('ocrPartial' in patch && patch.ocrPartial === undefined) {
       meta.ocrPartial = undefined;

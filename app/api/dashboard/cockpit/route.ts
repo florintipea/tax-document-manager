@@ -11,7 +11,7 @@ import { resolveCountryNoFallback } from '@/lib/tax/country-rule-registry';
 /**
  * GET /api/dashboard/cockpit?year=2025
  * Live personal tax cockpit — unofficial draft from confirmed docs + profile + calculator.
- * RUN 2.1: purpose-specific consent BEFORE loading documents (personal_tax_profile).
+ * RUN 2.2: two-stage user retrieval — consent BEFORE personal profile / docs load.
  * Document Intelligence upload/OCR remains usable without this consent.
  */
 export async function GET(request: NextRequest) {
@@ -29,6 +29,29 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Invalid year' }, { status: 400 });
     }
 
+    // Stage 1: consent meta only — no calculatorDraft / kids / religion
+    const consentUser = await db.user.findUnique({
+      where: { id: userId },
+      select: { profileFieldMeta: true },
+    });
+
+    if (!consentUser) {
+      return NextResponse.json({ error: 'User not found' }, { status: 404 });
+    }
+
+    const consent = parseIntelligenceConsent(consentUser.profileFieldMeta);
+    // Consent BEFORE personal data / document access — revoke is immediate on next request
+    if (!hasPurposeConsent(consent, 'personal_tax_profile')) {
+      return NextResponse.json({
+        cockpit: null,
+        consentRequired: true,
+        purpose: 'personal_tax_profile',
+        messageDe:
+          'Persönliches Steuer-Cockpit erfordert Einwilligung (Personal Tax Profile). Document Intelligence (Upload/OCR) bleibt ohne diese Einwilligung nutzbar.',
+      });
+    }
+
+    // Stage 2: load personal tax profile fields only after purpose consent
     const user = await db.user.findUnique({
       where: { id: userId },
       select: {
@@ -45,24 +68,11 @@ export async function GET(request: NextRequest) {
         hasCapitalIncome: true,
         hasRentalIncome: true,
         isCrossBorder: true,
-        profileFieldMeta: true,
       },
     });
 
     if (!user) {
       return NextResponse.json({ error: 'User not found' }, { status: 404 });
-    }
-
-    const consent = parseIntelligenceConsent(user.profileFieldMeta);
-    // Consent BEFORE document access — revoke is immediate on next request
-    if (!hasPurposeConsent(consent, 'personal_tax_profile')) {
-      return NextResponse.json({
-        cockpit: null,
-        consentRequired: true,
-        purpose: 'personal_tax_profile',
-        messageDe:
-          'Persönliches Steuer-Cockpit erfordert Einwilligung (Personal Tax Profile). Document Intelligence (Upload/OCR) bleibt ohne diese Einwilligung nutzbar.',
-      });
     }
 
     const countryResolved = resolveCountryNoFallback(user.country);

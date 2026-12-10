@@ -5,6 +5,7 @@ import { analyzeAndUpdateDocument } from '@/lib/documents/analyze-and-update';
 import { checkRateLimit } from '@/lib/security/rate-limit';
 import { uploadLimits } from '@/lib/utils/upload-limits';
 import { classifyDocumentAmount } from '@/lib/dashboard/document-amount-kind';
+import { resolveCountryNoFallback } from '@/lib/tax/country-rule-registry';
 
 /**
  * Bulk re-sort / reanalyze documents.
@@ -34,7 +35,8 @@ export async function POST() {
       select: { country: true, language: true },
     });
 
-    const country = user?.country || 'US';
+    const countryResolved = resolveCountryNoFallback(user?.country);
+    const country = countryResolved.code || 'UNRESOLVED';
     const language = user?.language || 'en';
 
     const candidates = await db.document.findMany({

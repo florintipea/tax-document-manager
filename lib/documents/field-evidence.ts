@@ -93,7 +93,12 @@ export interface ExtractionFieldsPayload {
   extensions?: Record<string, unknown>;
 }
 
-export type EvidencePage = { page: number; text: string };
+export type EvidencePage = {
+  page: number;
+  text: string;
+  /** Real per-page method from extractor — wins over document-level fallback */
+  method?: 'pdf_text' | 'ocr' | 'hybrid' | null;
+};
 
 const FIELD_LABELS_DE: Record<ExtractableFieldKey, string> = {
   year: 'Steuerjahr',
@@ -191,7 +196,11 @@ export function findEvidenceInText(
   // splitTextIntoPages is ONLY for search windows — never as PDF page numbers
   // unless form-feed or caller-supplied real PDF pages.
   const searchPages: EvidencePage[] = hasAuthoritativePages
-    ? pages!.map((p) => ({ page: p.page, text: p.text || '' }))
+    ? pages!.map((p) => ({
+        page: p.page,
+        text: p.text || '',
+        method: p.method,
+      }))
     : splitTextIntoPages(text).map((t, i) => ({ page: i + 1, text: t }));
 
   const pagesAreAuthoritative = hasAuthoritativePages || hasFormFeed;
@@ -205,6 +214,10 @@ export function findEvidenceInText(
       const quote = pageText.slice(start, end).replace(/\s+/g, ' ').trim();
       // Unknown page → null (do not invent from soft text splits)
       const pageNum = pagesAreAuthoritative ? p.page : null;
+      const pageMethod =
+        p.method === 'pdf_text' || p.method === 'ocr' || p.method === 'hybrid'
+          ? p.method
+          : extractionMethod;
       return {
         page: pageNum,
         pageNumber: pageNum,
@@ -213,7 +226,7 @@ export function findEvidenceInText(
         charStart: idx,
         charEnd: idx + search.length,
         source: 'content',
-        extractionMethod,
+        extractionMethod: pageMethod,
         // Coordinates unknown until a layout-aware extractor exists
         bbox:
           pageNum != null
@@ -380,6 +393,7 @@ export function buildExtractionFields(input: {
   const overall = clampConfidence(
     input.overallConfidence ?? (hasText ? 0.7 : 0.45)
   );
+  // Document-level fallback only when page has no method; do not invent hybrid
   const method: ExtractionMethod = input.extractionMethod || 'pdf_text';
 
   let status: ExtractionStatus;

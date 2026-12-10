@@ -26,6 +26,7 @@ import {
 import { matchDeductibleBucket } from '@/lib/tax/deductible-catalog';
 import { mapBelegToElster } from '@/lib/tax/beleg-to-elster';
 import { suggestedTaxCategoryForPersist } from '@/lib/dashboard/document-amount-kind';
+import { serializeExtractedDataForStore } from '@/lib/documents/extracted-data-store';
 
 type DbDocument = {
   id: string;
@@ -214,7 +215,13 @@ export async function analyzeAndUpdateDocument(
       ...(fileHash ? { fileHash } : {}),
       ...(contentHash ? { contentHash } : {}),
       extractedText: encryptedExtract,
-      extractedData: JSON.stringify(analysis),
+      extractedData: serializeExtractedDataForStore({
+        ...analysis,
+        extractedData:
+          typeof analysis.extractedData === 'object' && analysis.extractedData
+            ? analysis.extractedData
+            : {},
+      }),
       aiConfidence: analysis.confidence || null,
       extractionStatus: analysis.extractionStatus || null,
       tags: JSON.stringify(analysis.suggestions || []),

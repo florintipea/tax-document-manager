@@ -48,6 +48,8 @@ export type ExtractPdfTextOptions = {
 export type PdfPageText = {
   page: number;
   text: string;
+  /** How this page's text was obtained — never invent; omit when unknown */
+  method?: 'pdf_text' | 'ocr' | null;
 };
 
 export type PdfTextExtraction = {

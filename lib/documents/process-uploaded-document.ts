@@ -313,7 +313,11 @@ export async function processUploadedDocument(
 
   let buffer: Buffer | null = await readFile(filePath);
   let extractedText = '';
-  let extractedPages: Array<{ page: number; text: string }> = [];
+  let extractedPages: Array<{
+    page: number;
+    text: string;
+    method?: 'pdf_text' | 'ocr' | 'hybrid' | null;
+  }> = [];
   let extractedPageCount: number | null = null;
   let extractedPagesProcessed: number | null = null;
   let extractionNote: string | null = null;
@@ -351,7 +355,19 @@ export async function processUploadedDocument(
         },
       });
       extractedText = extracted.text;
-      extractedPages = extracted.pages || [];
+      extractedPages = (extracted.pages || []).map((p) => ({
+        page: p.page,
+        text: p.text,
+        method:
+          p.method === 'pdf_text' || p.method === 'ocr'
+            ? p.method
+            : extracted.method === 'pdf'
+              ? 'pdf_text'
+              : extracted.method === 'ocr' ||
+                  extracted.method === 'pdf_scan_ocr'
+                ? 'ocr'
+                : null,
+      }));
       extractedPageCount = extracted.pageCount ?? null;
       extractedPagesProcessed = extracted.pagesProcessed ?? null;
       ocrPartialOut = extracted.ocrPartial;
@@ -360,16 +376,20 @@ export async function processUploadedDocument(
       truncatedByPages = extracted.truncatedByPages === true;
       extractionNote = extractionNoteSuggestion(extracted.note, language);
 
-      const ocrPageNums =
-        extracted.method === 'pdf_scan_ocr' || extracted.method === 'ocr'
-          ? extractedPages.map((p) => p.page)
-          : extracted.method === 'pdf'
-            ? []
-            : [];
+      // Prefer real per-page method annotations over document-level all-OCR
+      const ocrPageNums = extractedPages
+        .filter((p) => p.method === 'ocr')
+        .map((p) => p.page);
+      const fallbackOcrAll =
+        ocrPageNums.length === 0 &&
+        (extracted.method === 'pdf_scan_ocr' || extracted.method === 'ocr') &&
+        !extractedPages.some((p) => p.method === 'pdf_text');
       pageStatuses = buildPageStatuses({
         pageCount: Math.max(extractedPageCount || 0, extractedPages.length, 1),
         pages: extractedPages,
-        ocrPages: ocrPageNums,
+        ocrPages: fallbackOcrAll
+          ? extractedPages.map((p) => p.page)
+          : ocrPageNums,
         ocrPageLimit: extracted.ocrPageLimit,
         processedUpTo: extractedPagesProcessed,
       });

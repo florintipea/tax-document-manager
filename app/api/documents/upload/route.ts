@@ -41,6 +41,8 @@ import {
   extractYearReliable,
   provisionalYearForStorage,
 } from "@/lib/documents/extract-year";
+import { serializeExtractedDataForStore } from "@/lib/documents/extracted-data-store";
+import { resolveCountryNoFallback } from "@/lib/tax/country-rule-registry";
 
 /** Allow long background OCR after the quick HTTP ack (platform-dependent). */
 export const maxDuration = 300;
@@ -127,7 +129,8 @@ export async function POST(request: NextRequest) {
       },
     });
 
-    const country = user?.country || "US";
+    const countryResolved = resolveCountryNoFallback(user?.country);
+    const country = countryResolved.code || "UNRESOLVED";
     const language = user?.language || "en";
 
     let profileIncome: number | null = null;
@@ -312,7 +315,7 @@ export async function POST(request: NextRequest) {
             taxCategory: taxCategoryGuess,
             categoryId: null,
             extractedText: null,
-            extractedData: JSON.stringify(stubAnalysis),
+            extractedData: serializeExtractedDataForStore(stubAnalysis),
             aiConfidence: 0.3,
             extractionStatus: "processing",
             tags: JSON.stringify(stubAnalysis.suggestions),
