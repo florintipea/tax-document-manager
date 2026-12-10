@@ -1,6 +1,8 @@
 /**
  * Scenario Simulator — illustrative what-if on top of the tax calculator.
  * Hilfsmittel only. Never claim guaranteed savings.
+ *
+ * RUN 2.3: no silent DE jurisdiction. CH / unresolved / non-DE → unsupported.
  */
 
 import {
@@ -11,9 +13,18 @@ import {
   type TaxCalculationResult,
 } from '@/lib/tax/calculator';
 import type { DeductionId, Steuerklasse } from '@/lib/tax/country-config';
+import { resolveCountryNoFallback } from '@/lib/tax/country-rule-registry';
 import { SCENARIO_SIMULATOR_DISCLAIMER_DE } from '@/lib/tax/legal-disclaimers';
 
 export const SIMULATOR_DISCLAIMER_DE = SCENARIO_SIMULATOR_DISCLAIMER_DE;
+
+/** Scenario German-calc path is DE-only (werbungskosten / homeoffice deltas). */
+export function isScenarioSimulatorJurisdictionSupported(
+  country: string | null | undefined
+): boolean {
+  const resolved = resolveCountryNoFallback(country);
+  return resolved.status === 'resolved' && resolved.code === 'DE';
+}
 
 export interface ScenarioDeltas {
   /** Absolute income override (annual) */
@@ -48,6 +59,15 @@ export interface ScenarioSimulationResult {
   isEstimate: true;
 }
 
+export type BuildBaseInputFromDraftResult =
+  | { ok: true; input: TaxCalculationInput }
+  | {
+      ok: false;
+      reason: 'unsupported' | 'unresolved';
+      country: string | null;
+      messageDe: string;
+    };
+
 function cloneDeductions(list: DeductionInput[]): DeductionInput[] {
   return list.map((d) => ({ ...d }));
 }
@@ -68,6 +88,10 @@ function setDeduction(
   return next;
 }
 
+/**
+ * Build calculator input for DE scenario path only.
+ * CH / unresolved / non-DE → unsupported (never silent German deductions).
+ */
 export function buildBaseInputFromDraft(opts: {
   country?: string | null;
   year?: number;
@@ -76,7 +100,27 @@ export function buildBaseInputFromDraft(opts: {
   deFilingMode?: string | null;
   spouseIncome?: number | null;
   incomeFallback?: number;
-}): TaxCalculationInput {
+}): BuildBaseInputFromDraftResult {
+  const resolved = resolveCountryNoFallback(opts.country);
+  if (resolved.unresolved) {
+    return {
+      ok: false,
+      reason: 'unresolved',
+      country: null,
+      messageDe:
+        'Szenario-Simulator: Steuerland nicht gesetzt — keine stillen DE-Abzüge.',
+    };
+  }
+  if (resolved.unsupported || resolved.code !== 'DE') {
+    return {
+      ok: false,
+      reason: 'unsupported',
+      country: resolved.code,
+      messageDe:
+        'Szenario-Simulator mit deutschen Abzügen nur für DE — CH/andere Jurisdiktionen ohne stillen DE-Fallback.',
+    };
+  }
+
   const year = opts.year ?? new Date().getFullYear();
   let draft: Record<string, unknown> = {};
   if (opts.calculatorDraft) {
@@ -133,14 +177,17 @@ export function buildBaseInputFromDraft(opts: {
         : opts.spouseIncome ?? 0;
 
   return {
-    country: 'DE',
-    income: Math.max(0, income),
-    taxWithheld: Math.max(0, taxWithheld),
-    year,
-    steuerklasse: sk as Steuerklasse,
-    deFilingMode: mode === 'zusammen' ? 'zusammen' : 'einzel',
-    spouseIncome: spouse > 0 ? spouse : undefined,
-    deductions,
+    ok: true,
+    input: {
+      country: 'DE',
+      income: Math.max(0, income),
+      taxWithheld: Math.max(0, taxWithheld),
+      year,
+      steuerklasse: sk as Steuerklasse,
+      deFilingMode: mode === 'zusammen' ? 'zusammen' : 'einzel',
+      spouseIncome: spouse > 0 ? spouse : undefined,
+      deductions,
+    },
   };
 }
 
@@ -178,12 +225,17 @@ function slim(result: TaxCalculationResult) {
 
 /**
  * Compare baseline calculator run vs. scenario deltas.
- * Output is illustrative orientation only.
+ * Output is illustrative orientation only. Caller must supply DE base input.
  */
 export function simulateTaxScenario(
   base: TaxCalculationInput,
   deltas: ScenarioDeltas
 ): ScenarioSimulationResult {
+  if (base.country !== 'DE') {
+    throw new Error(
+      'simulateTaxScenario: German scenario path requires country=DE (no silent jurisdiction fallback)'
+    );
+  }
   const baselineResult = calculateCountryTax(base);
   const scenarioInput = applyScenarioDeltas(base, deltas);
   const scenarioResult = calculateCountryTax(scenarioInput);

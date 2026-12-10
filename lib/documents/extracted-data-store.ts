@@ -471,25 +471,14 @@ export function patchExtractedDataMeta(
     return JSON.stringify(stored);
   }
 
-  // Legacy or empty: merge plaintext then re-serialize securely when we have body
+  // Legacy v1 / empty: ALWAYS migrate full payload into encrypted v2 before meta patch.
+  // Never drop { taxAmount, year, category, … } based on plaintext heuristics —
+  // those fields are sensitive even without quote/pages/extractedText.
   const legacy = obj ? { ...obj, ...patch } : { ...patch };
-  if (containsPlaintextSensitiveExtract(legacy) || legacy.ocrPartial) {
-    return serializeExtractedDataForStore(legacy);
-  }
-  const meta = stripSensitiveForMeta(legacy);
-  const stored: StoredExtractedDataV2 = {
-    storeVersion: EXTRACTED_DATA_STORE_VERSION,
-    meta: {
-      ...meta,
-      processing: patch.processing ?? meta.processing,
-      pageStatuses:
-        (patch.pageStatuses as PageExtractionStatus[] | null | undefined) ??
-        meta.pageStatuses,
-      protectedPresent: false,
-    },
-    protected: null,
-  };
-  return JSON.stringify(stored);
+  delete (legacy as { storeVersion?: unknown }).storeVersion;
+  delete (legacy as { meta?: unknown }).meta;
+  delete (legacy as { protected?: unknown }).protected;
+  return serializeExtractedDataForStore(legacy);
 }
 
 /** Safe for logs — never includes protected plaintext. */

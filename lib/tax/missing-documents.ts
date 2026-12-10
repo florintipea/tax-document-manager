@@ -1,6 +1,10 @@
 /**
  * Provisional missing-document checklist for a tax year (DE-first).
  * Hilfsmittel only — not a complete legal checklist, no ELSTER auto-submit.
+ *
+ * RUN 2.3: DE-only checklist. CH / unresolved / non-DE → empty report
+ * (no silent German requirements). Intentional UI defaults elsewhere are
+ * documented in INTENTIONAL_UI_COUNTRY_DEFAULTS_DOC — not used here.
  */
 
 export type MissingDocSeverity = 'recommended' | 'often_needed' | 'optional';
@@ -375,16 +379,25 @@ export function evaluateMissingDocuments(input: {
   profile: UserProfileForMissingDocs;
   documents: MissingDocMatchInput[];
 }): MissingDocumentsReport {
-  const country = (input.profile.country || 'DE').toUpperCase();
+  const raw = (input.profile.country || '').trim().toUpperCase();
+  const country = raw || 'UNRESOLVED';
+  // DE-only: never invent German checklist items for CH / unresolved / other
+  if (country !== 'DE') {
+    return {
+      year: input.year,
+      country,
+      provisional: true,
+      disclaimerDe:
+        'Fehlende-Belege-Checkliste ist DE-spezifisch — für CH/andere Jurisdiktionen keine stillen DE-Hinweise.',
+      items: [],
+      missingCount: 0,
+      presentCount: 0,
+      profileIncomplete: !profileHasAnyIncomeFlag(input.profile),
+      activePaths: [],
+    };
+  }
   const incomplete = !profileHasAnyIncomeFlag(input.profile);
-  const requirements = buildDeMissingRequirements(
-    country === 'DE'
-      ? input.profile
-      : {
-          ...input.profile,
-          // Non-DE: provisional DE-shaped list; still profile-gated
-        }
-  );
+  const requirements = buildDeMissingRequirements(input.profile);
 
   const yearDocs = input.documents.filter((d) => {
     if (d.year !== input.year) return false;

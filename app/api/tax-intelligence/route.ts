@@ -49,7 +49,7 @@ const simulateSchema = z.object({
 /**
  * GET /api/tax-intelligence — consent status + gated Tax Intelligence payload
  * POST /api/tax-intelligence { action: 'simulate', ... } — scenario simulator
- * RUN 2.2: two-stage user retrieval — no calculatorDraft/kids/religion before consent.
+ * RUN 2.3: Stage 1 query = consent fields ONLY; country/profile deferred until purpose consent.
  */
 export async function GET(request: NextRequest) {
   try {
@@ -66,11 +66,10 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Invalid year' }, { status: 400 });
     }
 
-    // Stage 1: consent + country only (no umbrella personal tax profile load)
+    // Stage 1: MINIMAL consent fields only — no country, no profile provenance
     const consentUser = await db.user.findUnique({
       where: { id: userId },
       select: {
-        country: true,
         profileFieldMeta: true,
       },
     });
@@ -89,9 +88,6 @@ export async function GET(request: NextRequest) {
     const anyPersonalTi =
       canOptimizer || canLearn || canSim || canProfile;
     const masterOn = hasTaxIntelligenceConsent(consent);
-    const meta = parseProfileFieldMeta(consentUser.profileFieldMeta);
-    const pendingKeys = listPendingReviewKeys(meta);
-    const countryResolved = resolveCountryNoFallback(consentUser.country);
 
     const legal = {
       bannerDe: TAX_INTELLIGENCE_BANNER_DE,
@@ -109,31 +105,20 @@ export async function GET(request: NextRequest) {
       consent,
       purposeLabelsDe: PURPOSE_LABELS_DE,
       taxIntelligenceEnabled: masterOn,
-      countryResolution: {
-        status: countryResolved.status,
-        code: countryResolved.code,
-        unresolved: countryResolved.unresolved,
-        unsupported: countryResolved.unsupported,
+      // Deferred until purpose consent (RUN 2.3)
+      countryResolution: null as null | {
+        status: string;
+        code: string | null;
+        unresolved: boolean;
+        unsupported: boolean;
+      },
+      provenance: null as null | {
+        flowDe: string;
+        pendingReviewCount: number;
+        pendingReviewKeys: string[];
+        fields: Record<string, unknown>;
       },
       legal,
-      provenance: {
-        flowDe: PROVENANCE_FLOW_DE,
-        pendingReviewCount: pendingKeys.length,
-        pendingReviewKeys: pendingKeys,
-        fields: Object.fromEntries(
-          Object.entries(meta).map(([k, v]) => [
-            k,
-            {
-              status: v.status,
-              trust: v.trust,
-              year: v.year ?? null,
-              source: v.source ?? null,
-              labelDe: provenanceLabelDe(v),
-              needsReview: v.needsReview,
-            },
-          ])
-        ),
-      },
       features: {
         optimizer: canOptimizer,
         learning: canLearn,
@@ -151,9 +136,44 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    // Stage 2: personal fields ONLY after at least one purpose consent
-    const needsPersonalProfile =
-      canOptimizer || canProfile || canSim;
+    // Stage 2: country + profile ONLY after at least one purpose consent
+    const needsPersonalProfile = canOptimizer || canProfile || canSim;
+    const jurisdictionUser = await db.user.findUnique({
+      where: { id: userId },
+      select: { country: true, profileFieldMeta: true },
+    });
+    if (!jurisdictionUser) {
+      return NextResponse.json({ error: 'User not found' }, { status: 404 });
+    }
+
+    const meta = parseProfileFieldMeta(jurisdictionUser.profileFieldMeta);
+    const pendingKeys = listPendingReviewKeys(meta);
+    const countryResolved = resolveCountryNoFallback(jurisdictionUser.country);
+    base.countryResolution = {
+      status: countryResolved.status,
+      code: countryResolved.code,
+      unresolved: countryResolved.unresolved,
+      unsupported: countryResolved.unsupported,
+    };
+    base.provenance = {
+      flowDe: PROVENANCE_FLOW_DE,
+      pendingReviewCount: pendingKeys.length,
+      pendingReviewKeys: pendingKeys,
+      fields: Object.fromEntries(
+        Object.entries(meta).map(([k, v]) => [
+          k,
+          {
+            status: v.status,
+            trust: v.trust,
+            year: v.year ?? null,
+            source: v.source ?? null,
+            labelDe: provenanceLabelDe(v),
+            needsReview: v.needsReview,
+          },
+        ])
+      ),
+    };
+
     const user = needsPersonalProfile
       ? await db.user.findUnique({
           where: { id: userId },
@@ -284,10 +304,10 @@ export async function GET(request: NextRequest) {
       ? { disclaimerDe: LEARNING_DISCLAIMER_DE, cards: listLearningCards() }
       : null;
 
-    const baseCalc =
+    const builtBase =
       canSim && user
         ? buildBaseInputFromDraft({
-            country: countryResolved.code || consentUser.country,
+            country: countryResolved.code || jurisdictionUser.country,
             year,
             calculatorDraft: user.calculatorDraft,
             steuerklasse: user.steuerklasse,
@@ -295,6 +315,7 @@ export async function GET(request: NextRequest) {
             spouseIncome: user.spouseIncome,
           })
         : null;
+    const baseCalc = builtBase?.ok ? builtBase.input : null;
 
     return NextResponse.json({
       ...base,
@@ -326,8 +347,17 @@ export async function GET(request: NextRequest) {
               baselineHomeoffice:
                 baseCalc.deductions.find((d) => d.id === 'homeoffice')
                   ?.amount ?? 0,
+              jurisdictionUnsupported: false,
             }
-          : null,
+          : canSim && builtBase && !builtBase.ok
+            ? {
+                disclaimerDe: SIMULATOR_DISCLAIMER_DE,
+                jurisdictionUnsupported: true,
+                reason: builtBase.reason,
+                country: builtBase.country,
+                messageDe: builtBase.messageDe,
+              }
+            : null,
       cockpitHref: canProfile || canOptimizer ? '/dashboard#steuer-cockpit' : null,
       settingsHref: '/settings',
     });
@@ -387,7 +417,7 @@ export async function POST(request: NextRequest) {
 
     const year = parsed.data.year ?? new Date().getFullYear();
     const countryResolved = resolveCountryNoFallback(user.country);
-    const base = buildBaseInputFromDraft({
+    const built = buildBaseInputFromDraft({
       country: countryResolved.code || user.country,
       year,
       calculatorDraft: user.calculatorDraft,
@@ -395,8 +425,19 @@ export async function POST(request: NextRequest) {
       deFilingMode: user.deFilingMode,
       spouseIncome: user.spouseIncome,
     });
+    if (!built.ok) {
+      return NextResponse.json(
+        {
+          error: built.messageDe,
+          reason: built.reason,
+          country: built.country,
+          jurisdictionUnsupported: true,
+        },
+        { status: 422 }
+      );
+    }
 
-    const result = simulateTaxScenario(base, {
+    const result = simulateTaxScenario(built.input, {
       income: parsed.data.income,
       werbungskosten: parsed.data.werbungskosten,
       homeoffice: parsed.data.homeoffice,

@@ -2,6 +2,14 @@
  * Batch: re-analyze docs → map to ELSTER prep / Immobilien / Hausgeld /
  * Steuerprofil-Refresh / optional Steuerrechner.
  * Per-file errors never abort the whole batch.
+ *
+ * RUN 2.3 jurisdiction note (DE-only product path):
+ * - ELSTER / Beleg mapping is Germany-first.
+ * - `user.country || 'DE'` is an intentional UI/primary-market default for this
+ *   batch path (categories + analyze), NOT a silent tax-rule fallback for CH.
+ * - Calculator draft apply is guarded in `buildCalculatorDraftFromBelege`
+ *   (non-DE / unresolved → empty draft, no German deductions).
+ * See INTENTIONAL_UI_COUNTRY_DEFAULTS_DOC / CALCULATOR_AUTOFILL_DE_ONLY_DOC.
  */
 
 import { analyzeAndUpdateDocument } from '@/lib/documents/analyze-and-update';
@@ -201,7 +209,11 @@ export async function runBatchAutofill(opts: {
     where: { id: userId },
     select: { country: true, language: true },
   });
-  const country = user?.country || 'DE';
+  // RUN 2.3: batch autofill is DE-oriented (ELSTER/Beleg mapping).
+  // Intentional UI language default ≠ tax jurisdiction; country falls through
+  // without inventing DE for CH/unresolved calculator apply (see beleg-to-calculator).
+  // Categories/analyze still receive the resolved country string when present.
+  const country = user?.country || 'DE'; // intentional DE UI/default market for ELSTER batch path
   const language = user?.language || 'de';
 
   let candidates = await db.document.findMany({

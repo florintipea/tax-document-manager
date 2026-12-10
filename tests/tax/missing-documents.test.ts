@@ -84,4 +84,31 @@ describe('missing-documents (DE Hilfsmittel)', () => {
     });
     expect(report.profileIncomplete).toBe(true);
   });
+
+  it('CH / UNKNOWN never get silent DE checklist items', () => {
+    const ch = evaluateMissingDocuments({
+      year: 2024,
+      profile: {
+        country: 'CH',
+        hasEmploymentIncome: true,
+        hasCapitalIncome: true,
+      },
+      documents: [],
+    });
+    expect(ch.country).toBe('CH');
+    expect(ch.items).toHaveLength(0);
+    expect(ch.missingCount).toBe(0);
+    expect(ch.disclaimerDe).toMatch(/DE-spezifisch|keine stillen DE/i);
+
+    const unknown = evaluateMissingDocuments({
+      year: 2024,
+      profile: {
+        country: null,
+        hasEmploymentIncome: true,
+      },
+      documents: [],
+    });
+    expect(unknown.country).toBe('UNRESOLVED');
+    expect(unknown.items).toHaveLength(0);
+  });
 });

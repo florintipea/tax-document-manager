@@ -132,4 +132,17 @@ describe('intelligence consent', () => {
     expect(hasPurposeConsent(c, 'tax_optimization')).toBe(false);
     expect(hasPurposeConsent(c, 'scenario_simulator')).toBe(false);
   });
+
+  it('RUN 2.3: consent parse needs only __consent — no country/profile required', () => {
+    // Mirrors tax-intelligence Stage 1 select: profileFieldMeta only
+    const metaOnly = mergeIntelligenceConsentIntoMeta(null, {
+      purposes: { learning_center: true },
+    });
+    const c = parseIntelligenceConsent(metaOnly);
+    expect(hasPurposeConsent(c, 'learning_center')).toBe(true);
+    expect(hasPurposeConsent(c, 'personal_tax_profile')).toBe(false);
+    expect(hasPurposeConsent(c, 'scenario_simulator')).toBe(false);
+    // Country/profile are deferred to Stage 2 after purpose consent (route contract)
+    expect(documentIntelligenceRequiresConsent()).toBe(false);
+  });
 });

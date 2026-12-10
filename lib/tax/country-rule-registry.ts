@@ -309,6 +309,7 @@ export const INTENTIONAL_DE_DEFAULTS_DOC = [
   'settings.country empty → DE (UI primary market)',
   'OCR lang prep without hints → deu (language ≠ tax jurisdiction)',
   'Legacy DE calculator when user.country is explicitly DE',
+  'batch-autofill ELSTER path uses DE primary-market default for categories (calculator apply guarded DE-only)',
 ] as const;
 
 /** Intentional non-tax UI defaults (not silent tax/AI jurisdiction fallbacks). */
@@ -316,4 +317,5 @@ export const INTENTIONAL_UI_COUNTRY_DEFAULTS_DOC = [
   ...INTENTIONAL_DE_DEFAULTS_DOC,
   'UI language fallback en when user.language unset (locale ≠ tax country)',
   'Explicit user.country US|DE|CA → matching category catalog (resolved only)',
+  'scenario-simulator / missing-documents / beleg-to-calculator: DE-only tax logic — CH/unresolved unsupported (no silent DE)',
 ] as const;

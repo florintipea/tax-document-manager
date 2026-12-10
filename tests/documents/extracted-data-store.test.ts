@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   containsPlaintextSensitiveExtract,
+  patchExtractedDataMeta,
   revealExtractedData,
   serializeExtractedDataForStore,
   summarizeExtractedDataForLog,
@@ -72,5 +73,36 @@ describe('extracted-data-store (P0-1)', () => {
     const revealed = revealExtractedData(legacy);
     expect(revealed.storeVersion).toBe(1);
     expect(revealed.extractedText).toBe('legacy plaintext');
+  });
+
+  it('patchExtractedDataMeta on V1 preserves { taxAmount, year, category } into encrypted V2', () => {
+    const v1 = JSON.stringify({
+      taxAmount: 1234.56,
+      year: 2024,
+      category: 'Werbungskosten',
+      isTaxRelevant: true,
+      extractionStatus: 'ok',
+    });
+
+    const patched = patchExtractedDataMeta(v1, {
+      processing: {
+        phase: 'analyzing',
+        messageDe: 'läuft',
+        startedAt: '2026-03-10T00:00:00.000Z',
+      },
+    });
+
+    expect(patched).toContain('"storeVersion":2');
+    expect(patched).not.toContain('1234.56');
+    expect(patched).not.toContain('Werbungskosten');
+    expect(containsPlaintextSensitiveExtract(patched)).toBe(false);
+
+    const revealed = revealExtractedData(patched);
+    expect(revealed.taxAmount).toBe(1234.56);
+    expect(revealed.year).toBe(2024);
+    expect(revealed.category).toBe('Werbungskosten');
+    expect(
+      (revealed.processing as { phase?: string } | undefined)?.phase
+    ).toBe('analyzing');
   });
 });

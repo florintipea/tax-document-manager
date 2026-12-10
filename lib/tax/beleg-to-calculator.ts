@@ -12,9 +12,14 @@ import {
   type VorauszahlungInput,
 } from '@/lib/tax/calculator';
 import type { DeductionId, Steuerklasse } from '@/lib/tax/country-config';
+import { resolveCountryNoFallback } from '@/lib/tax/country-rule-registry';
 
 export const CALCULATOR_AUTOFILL_DISCLAIMER_DE =
   'KI-Vorschlag aus Steuerprofil + Belegen — unverbindlich, bitte prüfen. Keine Steuerberatung, keine Auto-Abgabe.';
+
+/** DE-only: German calculator autofill must not silently run for CH/unresolved. */
+export const CALCULATOR_AUTOFILL_DE_ONLY_DOC =
+  'buildCalculatorDraftFromBelege is DE-only; non-DE / unresolved → empty draft, no German deductions.';
 
 export interface TaxLineForCalculator {
   kind: string;
@@ -104,8 +109,36 @@ export function buildCalculatorDraftFromBelege(opts: {
   const employmentHint =
     opts.employmentIncomeHint ?? hints.employmentIncomeHint ?? null;
   const withheldHint = opts.taxWithheldHint ?? hints.taxWithheldHint ?? null;
-  const country = (profile.country || 'DE') as 'DE';
-  const deductions = createDefaultDeductions(country);
+  // RUN 2.3: no silent DE — only explicit DE gets German default deductions
+  const resolved = resolveCountryNoFallback(profile.country);
+  if (resolved.status !== 'resolved' || resolved.code !== 'DE') {
+    return {
+      income: '',
+      taxWithheld: '',
+      deductions: [],
+      rental: {
+        enabled: false,
+        grossRent: 0,
+        operatingCosts: 0,
+        useFlatExpensePercent: false,
+      },
+      crossBorder: {
+        enabled: false,
+        workCountry: profile.workCountry || '',
+        residenceCountry: resolved.code || '',
+        foreignTaxPaid: 0,
+        foreignIncome: 0,
+      },
+      vorauszahlungen: { q1: 0, q2: 0, q3: 0, q4: 0 },
+      showVorauszahlungen: false,
+      sourceSummaryDe:
+        'Steuerrechner-Autofill nur für DE — CH/unresolved ohne stille deutsche Abzüge.',
+      needsReview: true,
+      confidenceLabel: 'low',
+      disclaimerDe: CALCULATOR_AUTOFILL_DISCLAIMER_DE,
+    };
+  }
+  const deductions = createDefaultDeductions('DE');
 
   const gehalt = sumBy(
     taxLines,
