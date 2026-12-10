@@ -120,6 +120,8 @@ model User {
   profileFieldMeta     String?
   
   virtualYearBaselines VirtualYearBaseline[]
+  knowledgeProfileFacts KnowledgeProfileFact[]
+  possibleProfileDuplicates PossibleProfileDuplicate[]
   
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
@@ -865,4 +867,87 @@ model GrenzgaengerYearEntry {
   @@unique([userId, year])
   @@index([userId])
   @@index([userId, year])
+}
+
+/// RUN 3A — Personal Knowledge Profile fact (typed, sourced, supersedable).
+/// Sensitive value encrypted at rest; metadata searchable. Additive to Steuerprofil columns.
+model KnowledgeProfileFact {
+  id                 String    @id @default(cuid())
+  userId             String
+  /// personal | residence_history | employment | income | insurance_pension |
+  /// real_estate | capital_investments | professional_expenses | family_household | cross_border
+  domain             String
+  fieldKey           String
+  /// Encrypted typed payload JSON { type, value } — pii:v1 via field-crypto
+  valueEncrypted     String
+  /// string | number | boolean | date | json — searchable type tag (not the value)
+  valueType          String
+  /// Tax jurisdiction ISO or explicit "UNKNOWN" — never silent DE/CH/US default
+  taxJurisdiction    String?
+  /// Separate axes (do not conflate)
+  documentCountry    String?
+  documentLanguage   String?
+  residenceCountry   String?
+  employmentCountry  String?
+  taxYear            Int?
+  validFrom          DateTime?
+  validUntil         DateTime?
+  /// manual | document_derived
+  sourceType         String
+  sourceDocumentId   String?
+  /// 1-based page when known; null when unknown — never invent
+  pageNumber         Int?
+  /// pdf_text | ocr | hybrid | manual
+  extractionMethod   String?
+  confidence         Float?
+  /// unverified | pending_review | verified | rejected
+  verificationStatus String    @default("unverified")
+  /// When set, this fact is historical; current facts have null
+  supersededById     String?
+  /// Evidence pointer only (documentId/page/field/method) — no document content
+  evidenceRefJson    String?
+  isSensitive        Boolean   @default(true)
+
+  user               User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  supersededBy       KnowledgeProfileFact?  @relation("FactSupersession", fields: [supersededById], references: [id], onDelete: SetNull)
+  supersedes         KnowledgeProfileFact[] @relation("FactSupersession")
+
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@index([userId])
+  @@index([userId, domain])
+  @@index([userId, fieldKey])
+  @@index([userId, taxYear])
+  @@index([supersededById])
+  @@index([sourceDocumentId])
+  @@index([userId, verificationStatus])
+}
+
+/// RUN 3A duplicate foundation only — no auto aggregation / conflict resolution (3B).
+/// Separates document identity / extracted fact / economic event relationships.
+model PossibleProfileDuplicate {
+  id            String   @id @default(cuid())
+  userId        String
+  /// document_identity | extracted_fact | economic_event
+  leftKind      String
+  leftId        String
+  rightKind     String
+  rightId       String
+  /// proposed | dismissed | confirmed_duplicate | confirmed_distinct
+  status        String   @default("proposed")
+  /// file_hash | content_hash | field_key_year | amount_year_jurisdiction | manual
+  matchStrategy String
+  similarity    Float?
+  note          String?
+
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([userId, leftKind, leftId, rightKind, rightId])
+  @@index([userId])
+  @@index([status])
+  @@index([matchStrategy])
 }

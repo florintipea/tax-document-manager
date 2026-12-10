@@ -1,8 +1,76 @@
 # Implementation Status — TaxDoc
 
-**Stand:** RUN 2.3 technical complete (PRE-RUN-3 GATE) — awaiting PO  
-**Basis:** RUN 2.2 Final Integration + Targeted Data-Loss & Jurisdiction Fixes  
-**Live:** https://taxdoc-beta.onrender.com *(kein Deploy in RUN 2.3)*  
+**Stand:** RUN 3A technical complete — awaiting independent review + PO  
+**Basis:** Personal Knowledge Profile Engine — Core Architecture, Data Foundation & Security  
+**Live:** https://taxdoc-beta.onrender.com *(kein Deploy in RUN 3A)*  
+
+---
+
+## RUN 3A – TECHNICALLY IMPLEMENTED / AWAITING INDEPENDENT REVIEW AND PRODUCT OWNER APPROVAL
+
+### Phase A — Architecture decision (audit)
+
+| Option | Verdict |
+|--------|---------|
+| (1) Extend User Steuerprofil columns / `profileFieldMeta` | Insufficient for multi-domain facts, validity windows, supersession, typed values, per-fact jurisdiction |
+| (2) Single encrypted JSON blob on User | Weaker query/index/history; harder integrity + scale |
+| **(3) Dedicated models + encrypted values** | **Chosen** — additive `KnowledgeProfileFact` + `PossibleProfileDuplicate`; reuses field-crypto, field-evidence pointers, `personal_tax_profile` consent |
+
+**Reuse:** `lib/security/field-crypto` + `credentials`, `lib/documents/field-evidence` (pointers only), `lib/tax/intelligence-consent` (`personal_tax_profile`), existing Document identity / `duplicates.ts` strategies for 3B matching. Flat Steuerprofil columns remain; knowledge profile is parallel/additive.
+
+**No fundamental conflict** with RUN 2.x evidence/encryption/consent.
+
+### Delivered
+
+| Area | Status | Hinweis |
+|------|--------|---------|
+| Domains (10) | ✅ | personal → cross_border |
+| Fact model | ✅ | id, user, domain, fieldKey, typed encrypted value, country axes, taxYear, validFrom/Until, source, documentId, pageNumber\|null, method, confidence, verification, timestamps, supersede |
+| No silent DE/CH/US | ✅ | jurisdiction nullable or explicit `UNKNOWN`; axes separated |
+| Evidence reuse | ✅ | pointer only — no second evidence system / no content copy |
+| Encryption | ✅ | `kpf:v1:` + field-crypto; searchable metadata plaintext; legacy plaintext readable |
+| Consent | ✅ | server-side `personal_tax_profile` before create/read/update; Stage-1 meta-only query; revoked blocks; other purposes do not grant |
+| History | ✅ | supersede without destroy; **no** auto conflict resolution |
+| Duplicate foundation | ✅ | document_identity / extracted_fact / economic_event + match strategies; **no** auto aggregation |
+| API | ✅ | `/api/knowledge-profile` + `/[id]`; auth+consent; user-scoped |
+| Migration | ✅ | additive SQL committed; **not executed against prod** |
+| UI | ✅ | min change (API-only foundation) |
+
+### Verification (RUN 3A)
+
+| Check | Exit | Count / note |
+|-------|------|----------------|
+| `tsc --noEmit` | **0** | clean |
+| eslint (modified files) | **0** | 0 errors / 0 warnings |
+| `vitest run` | **0** | **310** passed / 59 files |
+| `npm run build` | **0** | Next.js 16 compile + TS + 117 pages OK |
+
+### Wichtige Dateien (RUN 3A)
+
+- `prisma/schema.prisma` — `KnowledgeProfileFact`, `PossibleProfileDuplicate`
+- `prisma/migrations/20261210160000_knowledge_profile_facts/`
+- `lib/tax/knowledge-profile/*` — types, crypto, validate, evidence, consent, store, duplicate-foundation, prisma-repository
+- `app/api/knowledge-profile/route.ts`, `app/api/knowledge-profile/[id]/route.ts`
+- `tests/tax/knowledge-profile/run-3a-foundation.test.ts`
+- `docs/IMPLEMENTATION_STATUS.md` (diese Datei)
+
+### Migration / Rollback
+
+- **Apply (non-prod):** `DATABASE_URL=… npx prisma migrate deploy` (PO-approved environments only)
+- **Rollback:** `DROP TABLE "PossibleProfileDuplicate"; DROP TABLE "KnowledgeProfileFact";`
+- **Prod:** not executed in RUN 3A
+
+### Explizite Grenzen (RUN 3A)
+
+1. **Kein RUN 3B** — no auto conflict resolution / full duplicate engine / tax optimization.
+2. **Keine** neuen Tax-Calculations / Country-Engines.
+3. **Kein** Production-/Render-Deploy.
+4. Migration **nicht** gegen Prod ohne PO.
+5. Plaintext legacy knowledge values readable until separately approved migration.
+
+### Next step
+
+Independent review + PO Freigabe → then RUN 3B (conflict/duplicate engine) only if approved.
 
 ---
 
@@ -25,52 +93,8 @@
 | `vitest run` | **0** | **296** passed / 58 files |
 | `npm run build` | **0** | Next.js 16 compile + TS + 116 pages OK |
 
-### Wichtige Dateien (RUN 2.3)
-
-- `lib/security/credentials.ts` — verified present / importable
-- `lib/documents/extracted-data-store.ts` — V1→V2 preserve on meta patch
-- `lib/tax/scenario-simulator.ts` — DE-only jurisdiction gate
-- `lib/tax/beleg-to-calculator.ts` / `batch-autofill.ts` / `missing-documents.ts` — DE guards / docs
-- `lib/documents/migrate-field-corrections.ts` / `scripts/migrate-field-corrections.ts`
-- `app/api/tax-intelligence/route.ts` — Stage 1 consent-only query
-- `docs/IMPLEMENTATION_STATUS.md` (diese Datei)
-
-### Tests (RUN 2.3)
-
-- `tests/documents/extracted-data-store.test.ts` — V1 `{ taxAmount, year, category }` preserved
-- `tests/documents/field-correction-crypto.test.ts` — dry-run backfill / idempotent
-- `tests/tax/scenario-simulator.test.ts` — CH / UNKNOWN / XX never silent DE
-- `tests/tax/missing-documents.test.ts` — CH / unresolved empty
-- `tests/tax/intelligence-consent.test.ts` — consent-only Stage 1 contract
-
-### Explizite Grenzen (RUN 2.3)
-
-1. **Keine** neuen Produktfeatures / kein RUN 3.
-2. **Kein** Production-/Render-Deploy.
-3. Field-correction / extractedData migration `--apply` **nicht** gegen Prod ohne PO.
-4. Intentionale UI-Country-Defaults bleiben dokumentiert — keine stillen Tax-Rule-Fallbacks.
-
----
-
-## RUN 2.2 — Final Integration, Security & Data Integrity (fertig)
-
-| # | Korrektur | Status | Hinweis |
-|---|-----------|--------|---------|
-| P0-1 | Centralized encrypted `extractedData` writes | ✅ | Alle Write-Pfade über `serializeExtractedDataForStore` / `patchExtractedDataMeta` |
-| P0-2 | Legacy V1 → V2 migration safety | ✅ | dry-run default, idempotent; **Nicht gegen Prod ausgeführt.** |
-| P1-3 | Field corrections at rest | ✅ | `fc:v1:` Versionierung; RUN 2.3 adds backfill CLI |
-| P1-4 | Real per-page `extractionMethod` | ✅ | Mixed PDF methods preserved |
-| P1-5 | Consent BEFORE personal data | ✅ | Foundation; sharpened in 2.3 (country deferred) |
-| P1-6 | No silent country defaults | ✅ | Foundation; sharpened in 2.3 (scenario/checklist/autofill) |
-
----
-
-## RUN 2.1 / RUN 2 — Foundations (fertig)
-
-Siehe Historie in Git; Foundations unverändert gültig.
-
 ---
 
 ## STOP
 
-**RUN 2.3 technical complete — awaiting PO-Freigabe.** Kein Start von RUN 3+. Kein Render-Deploy ohne PO. Migration `--apply` nicht gegen Prod ohne explizite Freigabe.
+**RUN 3A – TECHNICALLY IMPLEMENTED / AWAITING INDEPENDENT REVIEW AND PRODUCT OWNER APPROVAL.** Kein RUN 3B. Kein Render-Deploy ohne PO. Migration nicht gegen Prod ohne explizite Freigabe.
